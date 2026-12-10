@@ -881,6 +881,16 @@ impl SyncEngine {
 
             self.transition(SyncState::Syncing, Some(&target.label));
 
+            // A symlinked base (EmuDeck layout) must be resolved here:
+            // `write_atomic` refuses a destination whose parent is a symlink.
+            let download_base = self
+                .storage
+                .resolve_base(&self.storage.join(
+                    &self.storage.root_loc(&target.root),
+                    &bases[0].to_string_lossy().replace('\\', "/"),
+                ))
+                .await;
+
             let ctx = CategoryCtx {
                 emulator: target.label.clone(),
                 category: *category,
@@ -888,10 +898,7 @@ impl SyncEngine {
                 direction,
                 folder_id,
                 folder_key,
-                download_base: self.storage.join(
-                    &self.storage.root_loc(&target.root),
-                    &bases[0].to_string_lossy().replace('\\', "/"),
-                ),
+                download_base,
                 backup_base: FileLoc::from_path(
                     self.backup_dir
                         .join(&target.label)

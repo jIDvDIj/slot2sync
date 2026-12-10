@@ -609,6 +609,31 @@ async fn falha_de_download_vira_pendencia_e_proximo_sync_recupera() {
     assert_eq!(h.pending_ops().await, 0, "sucesso limpa a pendência");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn download_lands_in_real_dir_when_saves_base_is_a_symlink() {
+    let h = Harness::new().await;
+    let real = h._tmp.path().join("flatpak-saves");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::remove_dir(&h.saves_dir).unwrap();
+    std::os::unix::fs::symlink(&real, &h.saves_dir).unwrap();
+    h.write_local("top.srm", b"local-old", T);
+    h.seed_remote("top.srm", b"drive-new", T + S10, None);
+    h.seed_remote("new.srm", b"drive-only", T, None);
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.failed, 0);
+    assert_eq!(summary.downloaded, 2);
+    assert_eq!(h.pending_ops().await, 0);
+    assert_eq!(std::fs::read(real.join("top.srm")).unwrap(), b"drive-new");
+    assert_eq!(std::fs::read(real.join("new.srm")).unwrap(), b"drive-only");
+    assert!(std::fs::symlink_metadata(&h.saves_dir)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
 /// Download comum (arquivo já sincronizado, Drive mudou) arquiva a versão
 /// local vigente em `history/` antes de sobrescrever.
 #[tokio::test]
@@ -1057,6 +1082,10 @@ impl crate::sync::LocalStorage for RoundingStorage {
 
     async fn subdir_exists(&self, root: &FileLoc, rel: &str) -> bool {
         self.inner.subdir_exists(root, rel).await
+    }
+
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        self.inner.resolve_base(loc).await
     }
 }
 

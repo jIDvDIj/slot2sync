@@ -158,6 +158,12 @@ pub trait LocalStorage: Send + Sync {
         None
     }
 
+    /// Download base with a symlinked last component replaced by its target;
+    /// any other locator is returned unchanged.
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        loc.clone()
+    }
+
     /// Remove arquivos temporários de download (ver `diff::tmp_name`) órfãos há mais
     /// de 24h nas pastas-base — restos de um download interrompido por uma
     /// queda entre a escrita e o rename atômico. Chamado uma vez por
@@ -386,6 +392,16 @@ impl LocalStorage for DesktopStorage {
             .await
             .ok()
             .flatten()
+    }
+
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        let Some(path) = loc.as_path().map(Path::to_path_buf) else {
+            return loc.clone();
+        };
+        tokio::task::spawn_blocking(move || diff::resolve_symlinked_base(&path))
+            .await
+            .map(FileLoc::from_path)
+            .unwrap_or_else(|_| loc.clone())
     }
 
     async fn cleanup_orphaned_temp_files(&self, root: &Path, bases: &[PathBuf]) {
