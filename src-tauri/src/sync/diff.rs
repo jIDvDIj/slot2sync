@@ -76,10 +76,11 @@ pub struct PlannedOp {
     pub remote: Option<RemoteFile>,
 }
 
-/// Varre as pastas-base de uma categoria (relativas a `root`). Em `rel_path`
-/// duplicado entre bases, a primeira base vence. Ignora symlinks e arquivos
-/// temporários do Slot2Sync. Pastas inexistentes são puladas sem erro.
-/// Consumida pela `DesktopStorage`; no mobile o scan é feito pelo plugin nativo.
+/// Scans a category's base folders (relative to `root`). On a `rel_path`
+/// present in more than one base, the first base wins. A base that is itself
+/// a symlink is followed (see [`resolve_symlinked_base`]); symlinks inside the
+/// tree and Slot2Sync temp files are skipped. Missing bases are skipped
+/// without error. Used by `DesktopStorage`; on mobile the native plugin scans.
 #[cfg_attr(not(desktop), allow(dead_code))]
 pub fn scan_local_bases(root: &Path, bases: &[PathBuf]) -> AppResult<Vec<LocalFile>> {
     // Sem isto, uma raiz ausente (drive removível desconectado, pasta de rede
@@ -95,12 +96,31 @@ pub fn scan_local_bases(root: &Path, bases: &[PathBuf]) -> AppResult<Vec<LocalFi
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for base in bases {
-        let base_abs = to_long_path(&root.join(base));
+        let base_abs = to_long_path(&resolve_symlinked_base(&root.join(base)));
         if base_abs.is_dir() {
             walk(&base_abs, &base_abs, &mut seen, &mut out)?;
         }
     }
     Ok(out)
+}
+
+/// Real path of `path` when its last component is a symlink; `path` unchanged
+/// otherwise (plain dir, missing, dangling link, I/O error).
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub fn resolve_symlinked_base(path: &Path) -> PathBuf {
+    // Only linked bases are canonicalized: on Windows `canonicalize` also
+    // rewrites mapped drives to `\\?\UNC\...` and expands `subst` drives,
+    // which would change every stored location for users without links.
+    // `lstat` on `link/` or `link/.` follows the link; `components()` drops
+    // both forms so the last component is the link itself.
+    let normalized: PathBuf = path.components().collect();
+    let is_symlink = std::fs::symlink_metadata(&normalized)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if !is_symlink {
+        return path.to_path_buf();
+    }
+    std::fs::canonicalize(&normalized).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg_attr(not(desktop), allow(dead_code))]
@@ -798,5 +818,80 @@ mod tests {
         let err = scan_local_bases(&root, &[PathBuf::from("SAVEDATA")]).unwrap_err();
 
         assert!(matches!(err, AppError::FolderNotMounted(_)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_symlinked_base_returns_canonical_target_for_symlinked_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("flatpak-saves");
+        std::fs::create_dir_all(&real).unwrap();
+        let root = tmp.path().join("emulation");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&real, root.join("saves")).unwrap();
+
+        let resolved = resolve_symlinked_base(&root.join("saves"));
+
+        assert_eq!(resolved, std::fs::canonicalize(&real).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_symlinked_base_detects_link_written_with_trailing_separator() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("flatpak-saves");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, tmp.path().join("saves")).unwrap();
+        let expected = std::fs::canonicalize(&real).unwrap();
+
+        assert_eq!(resolve_symlinked_base(&tmp.path().join("saves/")), expected);
+        assert_eq!(
+            resolve_symlinked_base(&tmp.path().join("saves/.")),
+            expected
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_symlinked_base_keeps_plain_missing_and_dangling_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("saves");
+        std::fs::create_dir_all(&plain).unwrap();
+        let missing = tmp.path().join("missing");
+        let dangling = tmp.path().join("dangling");
+        std::os::unix::fs::symlink(tmp.path().join("gone"), &dangling).unwrap();
+
+        assert_eq!(resolve_symlinked_base(&plain), plain);
+        assert_eq!(resolve_symlinked_base(&missing), missing);
+        assert_eq!(resolve_symlinked_base(&dangling), dangling);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_follows_symlinked_base_and_reports_real_locations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("flatpak-saves");
+        std::fs::create_dir_all(real.join("sub")).unwrap();
+        std::fs::write(real.join("top.srm"), b"a").unwrap();
+        std::fs::write(real.join("sub/deep.srm"), b"b").unwrap();
+        let root = tmp.path().join("emulation");
+        std::fs::create_dir_all(&root).unwrap();
+        std::os::unix::fs::symlink(&real, root.join("saves")).unwrap();
+
+        let files = scan_local_bases(&root, &[PathBuf::from("saves")]).unwrap();
+
+        let mut rels: Vec<_> = files.iter().map(|f| f.rel_path.as_str()).collect();
+        rels.sort();
+        assert_eq!(rels, vec!["sub/deep.srm", "top.srm"]);
+        let real_canonical = std::fs::canonicalize(&real).unwrap();
+        for file in &files {
+            let path = file.loc.as_path().unwrap();
+            assert!(
+                path.starts_with(&real_canonical),
+                "{} should be under {}",
+                path.display(),
+                real_canonical.display()
+            );
+        }
     }
 }
