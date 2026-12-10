@@ -101,6 +101,7 @@ impl FolderProvider {
         let entry = index.get(&self.index_key(abs_path)).cloned();
         Ok(RemoteFile {
             id: abs_path.to_string_lossy().into_owned(),
+            remote_path: rel_path.clone(),
             rel_path,
             modified_ms: metadata.modified().ok().map(system_time_ms),
             size_bytes: Some(metadata.len() as i64),
@@ -338,6 +339,36 @@ mod tests {
             .unwrap();
         assert!(Path::new(&cat).ends_with("PPSSPP/saves"));
         assert!(Path::new(&cat).is_dir());
+    }
+
+    #[tokio::test]
+    async fn list_tree_reports_the_real_remote_path_of_nested_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let provider = FolderProvider::new(tmp.path().to_path_buf());
+        let cat = provider
+            .ensure_category_folder("RetroArch", SyncCategory::Saves)
+            .await
+            .unwrap();
+        let sub = provider
+            .ensure_subpath(&cat, "Slot2Sync/RetroArch/saves", "Snes9x")
+            .await
+            .unwrap();
+        provider
+            .upload_new(
+                &sub,
+                "Chrono Trigger.srm",
+                b"sram".to_vec(),
+                1_700_000_000_000,
+                tag(),
+            )
+            .await
+            .unwrap();
+
+        let tree = provider.list_tree(&cat).await.unwrap();
+
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree[0].rel_path, "Snes9x/Chrono Trigger.srm");
+        assert_eq!(tree[0].remote_path, "Snes9x/Chrono Trigger.srm");
     }
 
     #[tokio::test]
