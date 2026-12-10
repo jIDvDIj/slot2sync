@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use super::engine::ConflictResolution;
 use super::{
-    DesktopStorage, LastSyncStore, SyncCategory, SyncDirection, SyncEngine, SyncState, SyncSummary,
+    DesktopStorage, LastSyncStore, Layout, SyncCategory, SyncDirection, SyncEngine, SyncState,
+    SyncSummary, SyncTarget,
 };
 use crate::constants::{DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE};
 use crate::drive::mock::MockDrive;
@@ -148,6 +149,41 @@ impl Harness {
 
     async fn sync_dir(&self, direction: SyncDirection) -> SyncSummary {
         self.engine.sync_all(direction, "teste").await.unwrap()
+    }
+
+    async fn sync_with_layout(&self, template: &str) -> SyncSummary {
+        self.sync_target(self.layout_target(template).await).await
+    }
+
+    /// Profiles carry no layouts until detection exists, so layout scenarios
+    /// build the target themselves and drive `sync_target` directly.
+    async fn layout_target(&self, template: &str) -> SyncTarget {
+        let profile = self
+            .db
+            .with(emulators::list)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == EMU)
+            .unwrap();
+        let mut target = SyncTarget::from_profile(&profile);
+        target.layouts = vec![(SyncCategory::Saves, Layout::parse(template).unwrap())];
+        target
+    }
+
+    async fn sync_target(&self, target: SyncTarget) -> SyncSummary {
+        self.engine
+            .sync_target(
+                &target,
+                SyncDirection::Bidirectional,
+                "test",
+                None,
+                Some(&self.device_id),
+                NotificationLevel::None,
+                5,
+            )
+            .await
+            .unwrap()
     }
 
     async fn pending_ops(&self) -> i64 {
@@ -1353,4 +1389,82 @@ async fn falha_de_sync_publica_notificacao_de_erro() {
         titles.iter().any(|t| t.contains("falha")),
         "esperava a notificação de erro; recebi {titles:?}"
     );
+}
+
+#[tokio::test]
+async fn grouped_local_file_syncs_under_its_canonical_path() {
+    let h = Harness::new().await;
+    h.write_local("Snes9x/Chrono Trigger.srm", b"sram", T);
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!(summary.uploaded, 1);
+    assert_eq!(
+        h.remote_content("Chrono Trigger.srm").as_deref(),
+        Some(&b"sram"[..])
+    );
+    assert!(h.remote_content("Snes9x/Chrono Trigger.srm").is_none());
+    let keys: Vec<String> =
+        h.db.with(manifest::list_all)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.rel_path)
+            .collect();
+    assert_eq!(keys, ["Chrono Trigger.srm"]);
+
+    let second = h.sync_with_layout("{core}/{name}").await;
+    assert_eq!((second.uploaded, second.downloaded), (0, 0));
+}
+
+#[tokio::test]
+async fn local_collision_blocks_the_canonical_path_in_both_directions() {
+    let h = Harness::new().await;
+    h.write_local("Gambatte/Tetris.srm", b"gb", T);
+    h.write_local("FCEUmm/Tetris.srm", b"nes", T + S10);
+    h.seed_remote("Tetris.srm", b"remote", T + 2 * S10, Some("other-device"));
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!((summary.uploaded, summary.downloaded), (0, 0));
+    assert_eq!(
+        h.remote_content("Tetris.srm").as_deref(),
+        Some(&b"remote"[..])
+    );
+    assert_eq!(h.read_local("Gambatte/Tetris.srm"), b"gb");
+    assert_eq!(h.read_local("FCEUmm/Tetris.srm"), b"nes");
+    assert!(!h.saves_dir.join("Tetris.srm").exists());
+    assert!(h
+        .engine
+        .recent_errors()
+        .iter()
+        .any(|e| e.message.contains("Tetris.srm") && e.emulator.as_deref() == Some(EMU)));
+}
+
+#[tokio::test]
+async fn exclusions_match_the_canonical_path() {
+    let h = Harness::new().await;
+    h.write_local("Gambatte/Tetris.srm", b"gb", T);
+    h.write_local("FCEUmm/Tetris.srm", b"nes", T);
+    h.write_local("Snes9x/Chrono Trigger.srm", b"sram", T);
+    let mut target = h.layout_target("{core}/{name}").await;
+    target.exclude_patterns = vec!["Tetris.srm".into()];
+
+    let summary = h.sync_target(target).await;
+
+    assert_eq!(summary.uploaded, 1);
+    assert!(h.remote_content("Tetris.srm").is_none());
+    assert!(h.engine.recent_errors().is_empty());
+}
+
+#[tokio::test]
+async fn new_download_without_a_known_group_is_not_written_anywhere() {
+    let h = Harness::new().await;
+    h.seed_remote("Chrono Trigger.srm", b"sram", T, Some("other-device"));
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!(summary.downloaded, 0);
+    assert_eq!(summary.failed, 1);
+    assert_eq!(std::fs::read_dir(&h.saves_dir).unwrap().count(), 0);
 }
