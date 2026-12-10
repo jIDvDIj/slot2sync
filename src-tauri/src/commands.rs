@@ -745,7 +745,12 @@ async fn emulator_summary(
             .await
             .unwrap_or_default();
 
-        for file in storage.scan(&target.root, bases).await? {
+        // Same canonical keys as the engine, or the anchors below never match.
+        let (files, _) = crate::sync::layout::map_scan(
+            &target.layout_for(*category),
+            storage.scan(&target.root, bases).await?,
+        );
+        for file in files {
             if exclude
                 .as_ref()
                 .is_some_and(|set| set.is_match(&file.rel_path))

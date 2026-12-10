@@ -18,14 +18,14 @@ use tokio_util::sync::CancellationToken;
 use super::conflict::{SyncAction, TIMESTAMP_TOLERANCE_MS};
 use super::diff::{self, CategoryPlan, LocalFile, PlannedOp};
 use super::storage::{FileLoc, LocalStorage};
-use super::{SyncCategory, SyncDirection, SyncProgress, SyncTarget};
+use super::{Layout, SyncCategory, SyncDirection, SyncProgress, SyncTarget};
 use crate::constants::{
     DRIVE_BATCH_MAX_OPS, DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, DRIVE_MAX_CONCURRENT_TRANSFERS,
     DRIVE_SIMPLE_UPLOAD_MAX_BYTES, MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS,
 };
 use crate::error::{AppError, AppResult};
 use crate::events::bus::{AppEvent, EventBus};
-use crate::remote::{BatchUploadOp, DeviceTag, RemoteProvider};
+use crate::remote::{BatchUploadOp, DeviceTag, RemoteFile, RemoteProvider};
 use crate::storage::conflicts::{self, Conflict};
 use crate::storage::db::Db;
 use crate::storage::manifest::{self, ManifestEntry, FLAG_CONFLICT, FLAG_PENDING};
@@ -181,6 +181,7 @@ pub enum ConflictResolution {
 struct CategoryCtx {
     emulator: String,
     category: SyncCategory,
+    layout: Layout,
     direction: SyncDirection,
     /// Pasta da categoria no Drive e sua chave de cache.
     folder_id: String,
@@ -658,7 +659,7 @@ impl SyncEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn sync_target(
+    pub(super) async fn sync_target(
         &self,
         target: &SyncTarget,
         direction: SyncDirection,
@@ -729,7 +730,9 @@ impl SyncEngine {
                 Err(err) => return Err(err),
             };
 
-            let mut local = self.storage.scan(&target.root, bases).await?;
+            let layout = target.layout_for(*category);
+            let (mut local, mut collisions) =
+                super::layout::map_scan(&layout, self.storage.scan(&target.root, bases).await?);
 
             // Camada de mtime virtual: em FAT32 o mtime que o download gravou
             // não é o que o disco guardou. Onde há override válido, o diff
@@ -742,6 +745,7 @@ impl SyncEngine {
             // fora do sync nas duas direções (nem sobem nem descem).
             let mut remote = remote;
             if let Some(set) = &exclude {
+                collisions.retain(|c| !set.is_match(&c.canonical));
                 let before = local.len() + remote.len();
                 local.retain(|f| !set.is_match(&f.rel_path));
                 remote.retain(|f| !set.is_match(&f.rel_path));
@@ -752,6 +756,32 @@ impl SyncEngine {
                         categoria = category.as_str(),
                         arquivos = excluded,
                         "arquivos ignorados pelos padrões de exclusão"
+                    );
+                }
+            }
+
+            // Non-destructive guarantee: with the local side out of the plan,
+            // the remote copy would otherwise be downloaded over one of them.
+            if !collisions.is_empty() {
+                let blocked: std::collections::HashSet<&str> =
+                    collisions.iter().map(|c| c.canonical.as_str()).collect();
+                remote.retain(|f| !blocked.contains(f.rel_path.as_str()));
+                for collision in &collisions {
+                    tracing::warn!(
+                        emulator = %target.label,
+                        category = category.as_str(),
+                        canonical = %collision.canonical,
+                        local_paths = ?collision.local_paths,
+                        "local files share one canonical path; skipped in both directions"
+                    );
+                    self.record_error(
+                        Some(&target.label),
+                        format!(
+                            "{}: {} map to the same file \"{}\"; keep only one of them",
+                            category.as_str(),
+                            collision.local_paths.join(", "),
+                            collision.canonical
+                        ),
                     );
                 }
             }
@@ -864,6 +894,7 @@ impl SyncEngine {
             let ctx = CategoryCtx {
                 emulator: target.label.clone(),
                 category: *category,
+                layout,
                 direction,
                 folder_id,
                 folder_key,
@@ -1178,8 +1209,11 @@ impl SyncEngine {
             let remote = plan[orphan_idx].remote.as_ref().expect("órfão tem remoto");
 
             // Subpasta mudou? Então o rename também move de parent.
-            let (new_dir, new_name) = split_rel_path(&op.rel_path);
-            let (old_dir, _) = split_rel_path(&orphan_rel);
+            let RenameTarget {
+                new_dir,
+                new_name,
+                old_dir,
+            } = rename_target(&op.rel_path, remote);
             let parents = if new_dir == old_dir {
                 Some((None, None))
             } else {
@@ -1786,7 +1820,15 @@ impl SyncEngine {
 
         let dest = match op.local.as_ref() {
             Some(local) => local.loc.clone(),
-            None => self.storage.join(&ctx.download_base, &op.rel_path),
+            None => {
+                let local_rel = ctx.layout.to_local(&op.rel_path, &[]).ok_or_else(|| {
+                    AppError::Other(format!(
+                        "no local folder known for \"{}\" in this layout",
+                        op.rel_path
+                    ))
+                })?;
+                self.storage.join(&ctx.download_base, &local_rel)
+            }
         };
 
         // NTFS é case-preserving mas case-insensitive: "Save.bin" e "save.bin"
@@ -2287,6 +2329,31 @@ fn split_rel_path(rel_path: &str) -> (Option<&str>, &str) {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RenameTarget<'a> {
+    new_dir: Option<&'a str>,
+    new_name: &'a str,
+    old_dir: Option<&'a str>,
+}
+
+/// An orphan adopted from another layout (`remote_path != rel_path`) is
+/// renamed in its real folder: its canonical path says nothing about where it
+/// lives in the remote.
+fn rename_target<'a>(new_canonical: &'a str, orphan: &'a RemoteFile) -> RenameTarget<'a> {
+    let (canonical_dir, new_name) = split_rel_path(new_canonical);
+    let (old_dir, _) = split_rel_path(&orphan.remote_path);
+    let new_dir = if orphan.remote_path == orphan.rel_path {
+        canonical_dir
+    } else {
+        old_dir
+    };
+    RenameTarget {
+        new_dir,
+        new_name,
+        old_dir,
+    }
+}
+
 /// Diretórios (relativos à categoria) que precisam existir no Drive para os
 /// uploads do plano — únicos e ordenados, para que pastas-pai sejam criadas
 /// antes das filhas e cada uma só uma vez.
@@ -2303,9 +2370,45 @@ fn upload_dirs(plan: &[PlannedOp]) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::upload_dirs;
+    use super::{rename_target, upload_dirs, RenameTarget};
+    use crate::remote::RemoteFile;
     use crate::sync::conflict::SyncAction;
     use crate::sync::diff::PlannedOp;
+
+    fn remote(rel_path: &str, remote_path: &str) -> RemoteFile {
+        RemoteFile {
+            id: "id-1".into(),
+            rel_path: rel_path.into(),
+            remote_path: remote_path.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rename_follows_the_new_canonical_folder() {
+        let orphan = remote("game-a/old.bin", "game-a/old.bin");
+        assert_eq!(
+            rename_target("game-b/new.bin", &orphan),
+            RenameTarget {
+                new_dir: Some("game-b"),
+                new_name: "new.bin",
+                old_dir: Some("game-a"),
+            }
+        );
+    }
+
+    #[test]
+    fn rename_of_an_adopted_file_keeps_its_real_folder() {
+        let orphan = remote("Old Name.srm", "Snes9x/Old Name.srm");
+        assert_eq!(
+            rename_target("New Name.srm", &orphan),
+            RenameTarget {
+                new_dir: Some("Snes9x"),
+                new_name: "New Name.srm",
+                old_dir: Some("Snes9x"),
+            }
+        );
+    }
 
     fn op(rel_path: &str, action: SyncAction) -> PlannedOp {
         PlannedOp {

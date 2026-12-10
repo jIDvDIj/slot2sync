@@ -534,6 +534,7 @@ mod tests {
         RemoteFile {
             id: format!("id-{rel}"),
             rel_path: rel.to_string(),
+            remote_path: rel.to_string(),
             modified_ms: Some(mtime),
             size_bytes: Some(100),
             hash: None,

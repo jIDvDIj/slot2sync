@@ -59,6 +59,9 @@ pub struct RemoteFile {
     /// (Dropbox/pasta local) — nunca interpretado fora da implementação dona.
     pub id: String,
     pub rel_path: String,
+    /// Real location relative to the category folder; `rel_path` is the canonical key.
+    // They differ for files adopted from another layout: renames need the real parent.
+    pub remote_path: String,
     pub modified_ms: Option<i64>,
     pub size_bytes: Option<i64>,
     /// Hash de integridade pós-download, no formato nativo do provedor

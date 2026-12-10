@@ -200,6 +200,7 @@ impl OneDriveClient {
         let device = index.get(&key).cloned();
         RemoteFile {
             id: item.id.clone(),
+            remote_path: rel_path.clone(),
             rel_path,
             modified_ms: item.modified_ms(),
             size_bytes: item.size.map(|s| s as i64),
