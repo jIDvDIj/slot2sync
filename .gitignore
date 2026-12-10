@@ -39,10 +39,6 @@ src-tauri/gen/android/**/keystore.properties
 *.key
 !*.key.pub
 
-# Ferramentas locais
-.agents/
-skills-lock.json
-
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
@@ -53,5 +49,3 @@ skills-lock.json
 *.njsproj
 *.sln
 *.sw?
-.claude/
-CLAUDE.md
