@@ -220,8 +220,9 @@ jobs:
           keyPassword=$ANDROID_KEYSTORE_PASSWORD
           EOF
 
-      # TAURI_CONFIG is a JSON merge patch that replaces arrays, so the list
-      # starts from tauri.conf.json. build.rs fails if the scheme is missing.
+      # The Android CLI ignores the TAURI_CONFIG env var, so the build gets the
+      # file through --config. It is a JSON merge patch that replaces arrays,
+      # so the list starts from tauri.conf.json.
       - name: Register the Google scheme in the deep-link config
         env:
           SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
@@ -231,13 +232,13 @@ jobs:
             '{plugins: {"deep-link": {mobile: (.plugins["deep-link"].mobile
               + [{scheme: [$scheme], pathPrefix: ["/oauth2redirect"]}])}}}' \
             src-tauri/tauri.conf.json)
-          echo "TAURI_CONFIG=$config" >> "$GITHUB_ENV"
+          echo "$config" > "$RUNNER_TEMP/deep-link.json"
 
       - name: Build APK Android (aarch64)
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
           SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
-        run: npm run tauri android build -- --target aarch64
+        run: npm run tauri android build -- --target aarch64 --config "$RUNNER_TEMP/deep-link.json"
 
       - name: Remover keystore
         if: always()
