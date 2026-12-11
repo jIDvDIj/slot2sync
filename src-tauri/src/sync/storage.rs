@@ -263,8 +263,14 @@ impl LocalStorage for DesktopStorage {
             .expect("DesktopStorage usa locador de filesystem")
             .to_path_buf();
         // `rel_path` usa sempre `/`; reconstrói com o separador nativo.
+        // Only plain names are pushed, so the result never leaves `base`.
         for part in rel_path.split('/') {
-            path.push(part);
+            let mut components = Path::new(part).components();
+            match (components.next(), components.next()) {
+                (Some(std::path::Component::Normal(name)), None) => path.push(name),
+                (None, _) => {}
+                _ => tracing::warn!(segment = part, "ignoring unsupported path segment"),
+            }
         }
         FileLoc::from_path(path)
     }
@@ -474,6 +480,43 @@ fn available_space_for(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn joined_path(rel_path: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join("slot2sync-join-base");
+        let joined = DesktopStorage.join(&FileLoc::from_path(base.clone()), rel_path);
+        (base, joined.as_path().unwrap().to_path_buf())
+    }
+
+    #[test]
+    fn join_stays_inside_base_for_any_rel_path() {
+        for rel in [
+            "..",
+            "../../x",
+            "a/../b",
+            "a/../../x",
+            "/etc/x",
+            r"C:\x",
+            r"\\?\C:\x",
+            "C:",
+            "./a",
+            "a//b",
+        ] {
+            let (base, joined) = joined_path(rel);
+            assert!(joined.starts_with(&base), "{rel:?} -> {joined:?}");
+            assert!(
+                joined
+                    .components()
+                    .all(|c| !matches!(c, std::path::Component::ParentDir)),
+                "{rel:?} -> {joined:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn join_keeps_normal_segments_and_drops_the_rest() {
+        let (base, joined) = joined_path("a/../b");
+        assert_eq!(joined, base.join("a").join("b"));
+    }
 
     #[test]
     fn join_usa_separador_nativo_e_preserva_subpastas() {
