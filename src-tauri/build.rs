@@ -26,7 +26,7 @@ const EMBEDDED_KEYS: &[&str] = &[
 ];
 
 const GOOGLE_MOBILE_CLIENT_ID: &str = "SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID";
-/// Set by the Tauri CLI from the merged config, `TAURI_CONFIG` included.
+/// Set by the Tauri CLI from the merged config, `--config` included.
 const DEEP_LINK_CONFIG_ENV: &str = "TAURI_DEEP_LINK_PLUGIN_CONFIG";
 
 fn main() {
@@ -64,7 +64,7 @@ fn check_google_deep_link(dotenv: &[(String, String)]) {
         Ok(false) => panic!(
             "{GOOGLE_MOBILE_CLIENT_ID} is set, but the deep-link config does not register \
              the scheme `{scheme}`, so the Google login could not return to the app. \
-             Pass it through TAURI_CONFIG (see .env.example)."
+             Pass it with --config (see .env.example)."
         ),
         Err(err) => panic!("{DEEP_LINK_CONFIG_ENV} is not valid JSON: {err}"),
     }

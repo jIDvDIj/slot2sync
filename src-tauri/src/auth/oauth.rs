@@ -208,7 +208,7 @@ impl OAuthConfig {
 }
 
 /// The scheme must also be registered in the deep-link config, which the
-/// Android build receives through `TAURI_CONFIG` (see `.env.example`).
+/// Android build receives through `--config` (see `.env.example`).
 fn google_reverse_redirect(client_id: &str) -> String {
     let scheme = super::google_scheme::google_mobile_scheme(client_id);
     format!("{scheme}:{MOBILE_REDIRECT_PATH}")
