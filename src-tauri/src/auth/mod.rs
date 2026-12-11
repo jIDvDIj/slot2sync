@@ -10,6 +10,8 @@
 
 #![allow(dead_code)]
 
+#[cfg(any(mobile, test))]
+pub(crate) mod deep_link;
 mod google_scheme;
 mod oauth;
 mod token_store;
