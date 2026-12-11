@@ -729,6 +729,7 @@ impl SyncEngine {
                 }
                 Err(err) => return Err(err),
             };
+            let remote = skip_unsupported_remote_paths(&target.label, *category, remote);
 
             let layout = target.layout_for(*category);
             let (mut local, mut collisions) =
@@ -2366,6 +2367,31 @@ fn upload_dirs(plan: &[PlannedOp]) -> Vec<&str> {
     dirs.sort_unstable();
     dirs.dedup();
     dirs
+}
+
+/// Remote names are not constrained like local ones; entries whose path cannot
+/// map to a plain file under the category folder are left out of the sync.
+fn skip_unsupported_remote_paths(
+    emulator: &str,
+    category: SyncCategory,
+    mut remote: Vec<RemoteFile>,
+) -> Vec<RemoteFile> {
+    remote.retain(
+        |f| match super::remote_path::validate_remote_rel_path(&f.rel_path) {
+            Ok(()) => true,
+            Err(reason) => {
+                tracing::warn!(
+                    emulator,
+                    category = category.as_str(),
+                    path = %f.rel_path,
+                    reason,
+                    "skipping remote file with an unsupported path"
+                );
+                false
+            }
+        },
+    );
+    remote
 }
 
 #[cfg(test)]

@@ -1310,6 +1310,43 @@ async fn local_edit_after_download_on_mtime_ignoring_storage_uploads() {
     assert_eq!(h.remote_content("save.bin").unwrap(), b"edited-on-phone");
 }
 
+#[tokio::test]
+async fn remote_entries_with_invalid_paths_are_skipped_and_the_rest_syncs() {
+    let h = Harness::new().await;
+    h.seed_remote("ok.bin", b"valid", T, None);
+    for bad in [
+        "../escaped.bin",
+        "../../escaped2.bin",
+        "a/../b.bin",
+        r"C:\x.bin",
+        "CON.sav",
+        "a:b.sav",
+    ] {
+        h.seed_remote(bad, b"skipped", T, None);
+    }
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.downloaded, 1);
+    assert_eq!(summary.failed, 0);
+    assert_eq!(h.pending_ops().await, 0);
+    assert_eq!(h.read_local("ok.bin"), b"valid");
+    let root = h.saves_dir.parent().unwrap();
+    for escaped in [
+        root.join("escaped.bin"),
+        h._tmp.path().join("escaped2.bin"),
+        h.saves_dir.join("b.bin"),
+        h.saves_dir.join("a").join("b.bin"),
+    ] {
+        assert!(!escaped.exists(), "{escaped:?}");
+    }
+    let local: Vec<_> = std::fs::read_dir(&h.saves_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(local, vec![std::ffi::OsString::from("ok.bin")]);
+}
+
 /// Desligamento sinalizado antes do sync: nenhum emulador chega a ser
 /// escaneado e nada é transferido. Sair do app não deixa trabalho pela metade.
 #[tokio::test]
