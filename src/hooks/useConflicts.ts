@@ -7,6 +7,8 @@ import { EVT, type Conflict } from "../types/ipc";
 
 interface UseConflicts {
   conflicts: Conflict[];
+  /** True until the first list arrives. */
+  loading: boolean;
   reload: () => Promise<void>;
 }
 
@@ -17,12 +19,15 @@ interface UseConflicts {
  */
 export function useConflicts(): UseConflicts {
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
     try {
       setConflicts(await listConflicts());
     } catch {
       // sem conexão/erro: mantém a lista atual
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -41,5 +46,5 @@ export function useConflicts(): UseConflicts {
     return () => unlisten?.();
   }, [reload]);
 
-  return { conflicts, reload };
+  return { conflicts, loading, reload };
 }

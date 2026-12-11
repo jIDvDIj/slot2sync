@@ -37,7 +37,8 @@ export interface EmulatorPageProps {
   games: SyncedGame[];
   /** Removes the emulator from sync and navigates back to the overview. */
   onRemove: (name: string) => Promise<void>;
-  onConflictResolved: () => void;
+  /** Opens the conflicts page filtered to this emulator. */
+  onOpenConflicts: () => void;
   onPendingChanged: () => void;
   onSyncNow: () => Promise<void>;
 }
@@ -50,7 +51,7 @@ export function EmulatorPage({
   pendingOps,
   games,
   onRemove,
-  onConflictResolved,
+  onOpenConflicts,
   onPendingChanged,
   onSyncNow,
 }: EmulatorPageProps) {
@@ -93,8 +94,8 @@ export function EmulatorPage({
         {conflicts.length > 0 ? (
           <ConflictSection
             emulator={profile.name}
-            conflicts={conflicts}
-            onResolved={onConflictResolved}
+            count={conflicts.length}
+            onResolve={onOpenConflicts}
           />
         ) : null}
 
