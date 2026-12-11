@@ -29,6 +29,16 @@ jobs:
       - name: i18n parity check
         run: npm run i18n:check
 
+      # tauri android dev writes the local Google scheme into the manifest;
+      # each build registers its own client's scheme through TAURI_CONFIG.
+      - name: No Google OAuth scheme in the Android manifest
+        run: |
+          manifest=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          if grep -n "com.googleusercontent.apps." "$manifest"; then
+            echo "::error file=$manifest::Remove the Google OAuth scheme added by a local build (git checkout -- $manifest)."
+            exit 1
+          fi
+
       - name: Build frontend
         run: npm run build
 
