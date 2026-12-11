@@ -398,7 +398,8 @@ impl<R: Runtime> PluginBridge for TauriBridge<R> {
         payload: serde_json::Value,
     ) -> AppResult<serde_json::Value> {
         self.handle
-            .run_mobile_plugin::<serde_json::Value>(command, payload)
+            .run_mobile_plugin_async::<serde_json::Value>(command, payload)
+            .await
             .map_err(|e| AppError::Other(format!("plugin de storage falhou ({command}): {e}")))
     }
 }
