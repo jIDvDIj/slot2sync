@@ -28,7 +28,8 @@ use crate::storage::emulators::SyncCategories;
 use crate::storage::settings::{NotificationLevel, Settings, TriggerSettings};
 use crate::storage::{emulators, manifest, queue, settings};
 use crate::sync::{
-    ConflictResolution, FileLoc, LastSync, SyncCategory, SyncDirection, SyncSummary,
+    ConflictChoice, ConflictChoiceResult, ConflictResolution, FileLoc, LastSync, SyncCategory,
+    SyncDirection, SyncSummary,
 };
 
 #[derive(Debug, Serialize)]
@@ -831,6 +832,15 @@ pub async fn resolve_conflict(
         .engine
         .resolve_conflict(&emulator, category, &rel_path, keep)
         .await
+}
+
+/// Applies the user's choices one by one, with a result per item and `conflict:resolve-progress` events.
+#[tauri::command]
+pub async fn resolve_conflicts(
+    state: State<'_, AppState>,
+    choices: Vec<ConflictChoice>,
+) -> AppResult<Vec<ConflictChoiceResult>> {
+    Ok(state.engine.resolve_conflicts(choices).await)
 }
 
 /// Categorias de sync habilitadas para um emulador (default: todas ativas).

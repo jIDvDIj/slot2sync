@@ -376,6 +376,7 @@ pub fn run() {
             commands::set_exclude_patterns,
             commands::list_conflicts,
             commands::resolve_conflict,
+            commands::resolve_conflicts,
             commands::list_pending_ops,
             commands::get_sync_queue,
             commands::bring_to_front,
@@ -523,6 +524,9 @@ fn spawn_event_bridge(
                 AppEvent::SyncCancelled(p) => emit(&app, events::EVT_SYNC_CANCELLED, &p),
                 AppEvent::SyncError(p) => emit(&app, events::EVT_SYNC_ERROR, &p),
                 AppEvent::SyncConflict(p) => emit(&app, events::EVT_SYNC_CONFLICT, &*p),
+                AppEvent::ConflictResolveProgress(p) => {
+                    emit(&app, events::EVT_CONFLICT_RESOLVE_PROGRESS, &p)
+                }
                 AppEvent::SyncStateChanged(p) => emit(&app, events::EVT_SYNC_STATE_CHANGED, &p),
                 AppEvent::AuthStatus(p) => emit(&app, events::EVT_AUTH_STATUS, &*p),
                 AppEvent::EmulatorStatus { emulator, running } => emit(

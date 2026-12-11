@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::engine::ConflictResolution;
+use super::engine::{ConflictChoice, ConflictChoiceResult, ConflictResolution, ResolveOutcome};
 use super::{
     DesktopStorage, LastSyncStore, Layout, SyncCategory, SyncDirection, SyncEngine, SyncState,
     SyncSummary, SyncTarget,
@@ -1680,4 +1680,204 @@ async fn new_download_without_a_known_group_is_not_written_anywhere() {
     assert_eq!(summary.downloaded, 0);
     assert_eq!(summary.failed, 1);
     assert_eq!(std::fs::read_dir(&h.saves_dir).unwrap().count(), 0);
+}
+
+/// Turns each name into a pending conflict: synced once, then changed on both sides.
+async fn make_conflicts(h: &Harness, names: &[&str]) -> Vec<conflicts::Conflict> {
+    for name in names {
+        h.write_local(name, b"v1", T);
+    }
+    h.sync().await;
+    for name in names {
+        h.write_local(name, format!("{name}-local").as_bytes(), T + S10);
+        h.drive.overwrite_as_device(
+            EMU,
+            SyncCategory::Saves,
+            name,
+            format!("{name}-remote").as_bytes(),
+            T + 2 * S10,
+            "outro-dispositivo",
+        );
+    }
+    h.sync().await;
+    let all = h.db.with(conflicts::list_all).await.unwrap();
+    names
+        .iter()
+        .map(|name| {
+            all.iter()
+                .find(|c| c.rel_path == *name)
+                .cloned()
+                .expect("both sides changed, so the sync records a conflict")
+        })
+        .collect()
+}
+
+fn choice(c: &conflicts::Conflict, keep: ConflictResolution) -> ConflictChoice {
+    ConflictChoice {
+        emulator: c.emulator.clone(),
+        category: c.category,
+        rel_path: c.rel_path.clone(),
+        keep,
+        local_mtime_ms: c.local_mtime_ms,
+        remote_mtime_ms: c.remote_mtime_ms,
+    }
+}
+
+fn outcomes(results: &[ConflictChoiceResult]) -> Vec<(&str, ResolveOutcome)> {
+    results
+        .iter()
+        .map(|r| (r.rel_path.as_str(), r.outcome))
+        .collect()
+}
+
+#[tokio::test]
+async fn batch_resolution_applies_each_choice_and_unblocks() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Remote),
+            choice(&b, ConflictResolution::Local),
+        ])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![("a.bin", ResolveOutcome::Ok), ("b.bin", ResolveOutcome::Ok)]
+    );
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.read_local("a.bin"), b"a.bin-remote");
+    assert_eq!(h.remote_content("b.bin").unwrap(), b"b.bin-local");
+
+    let after = h.sync().await;
+    assert_eq!(after.uploaded + after.downloaded + after.conflicts, 0);
+}
+
+#[tokio::test]
+async fn batch_resolution_keeps_going_after_a_failed_item() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+    std::fs::remove_file(h.saves_dir.join("a.bin")).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Local),
+            choice(&b, ConflictResolution::Remote),
+        ])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![
+            ("a.bin", ResolveOutcome::Failed),
+            ("b.bin", ResolveOutcome::Ok)
+        ]
+    );
+    assert!(results[0].error.is_some());
+    assert!(results[1].error.is_none());
+    let remaining = h.db.with(conflicts::list_all).await.unwrap();
+    assert_eq!(remaining.len(), 1, "the failed conflict stays pending");
+    assert_eq!(remaining[0].rel_path, "a.bin");
+    assert_eq!(h.remote_content("a.bin").unwrap(), b"a.bin-remote");
+}
+
+#[tokio::test]
+async fn batch_resolution_skips_conflicts_that_changed_since_listing() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["a.bin"]).await).unwrap();
+    let mut stale = choice(&a, ConflictResolution::Local);
+    stale.remote_mtime_ms -= 1;
+    let mut gone = stale.clone();
+    gone.rel_path = "missing.bin".into();
+    gone.remote_mtime_ms = a.remote_mtime_ms;
+
+    let results = h.engine.resolve_conflicts(vec![stale, gone]).await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![
+            ("a.bin", ResolveOutcome::Changed),
+            ("missing.bin", ResolveOutcome::Changed)
+        ]
+    );
+    assert!(
+        h.has_conflict().await,
+        "a changed conflict is left untouched"
+    );
+    assert_eq!(h.remote_content("a.bin").unwrap(), b"a.bin-remote");
+    assert_eq!(h.read_local("a.bin"), b"a.bin-local");
+}
+
+#[tokio::test]
+async fn batch_resolution_of_an_empty_list_does_nothing() {
+    let h = Harness::new().await;
+    let mut events = h.subscribe();
+
+    let results = h.engine.resolve_conflicts(Vec::new()).await;
+
+    assert!(results.is_empty());
+    assert!(events.try_recv().is_err(), "no progress for an empty batch");
+}
+
+#[tokio::test]
+async fn batch_resolution_reports_progress_per_item() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+    let mut events = h.subscribe();
+
+    h.engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Remote),
+            choice(&b, ConflictResolution::Remote),
+        ])
+        .await;
+
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::ConflictResolveProgress(p) = event {
+            seen.push((p.completed, p.total));
+        }
+    }
+    assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
+}
+
+#[tokio::test]
+async fn keeping_local_backs_up_the_remote_version_before_uploading() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["save.bin"]).await).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![choice(&a, ConflictResolution::Local)])
+        .await;
+
+    assert_eq!(outcomes(&results), vec![("save.bin", ResolveOutcome::Ok)]);
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"save.bin-local");
+    assert_eq!(
+        h.backup_of("save.bin").unwrap(),
+        b"save.bin-remote",
+        "the replaced remote version is kept as a backup"
+    );
+}
+
+#[tokio::test]
+async fn keeping_local_uploads_nothing_when_the_remote_backup_fails() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["save.bin"]).await).unwrap();
+    h.drive.set_fail_downloads(true);
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![choice(&a, ConflictResolution::Local)])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![("save.bin", ResolveOutcome::Failed)]
+    );
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"save.bin-remote");
+    assert!(h.has_conflict().await);
 }
