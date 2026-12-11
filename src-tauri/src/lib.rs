@@ -18,6 +18,8 @@ mod logs;
 mod onedrive;
 mod platform;
 mod remote;
+#[cfg(mobile)]
+mod secret_cipher;
 mod secrets;
 mod settings_signal;
 mod shutdown;
@@ -74,6 +76,7 @@ pub fn run() {
     {
         builder = builder
             .plugin(sync::mobile_storage::init())
+            .plugin(secret_cipher::init())
             .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_opener::init());
     }
@@ -103,17 +106,19 @@ pub fn run() {
             #[cfg(desktop)]
             let secret_store: Arc<dyn secrets::SecretStore> = Arc::new(secrets::KeyringStore);
             #[cfg(mobile)]
-            let secret_store: Arc<dyn secrets::SecretStore> =
-                Arc::new(secrets::SqliteSecretStore(db.clone()));
+            let secret_store: Arc<dyn secrets::SecretStore> = Arc::new(
+                secrets::SqliteSecretStore::new(db.clone(), secret_cipher::cipher(app.handle())?),
+            );
 
             // Garante a identidade estável deste dispositivo (UUID no keyring /
             // SQLite, gerado na primeira execução; consumido na detecção de conflito).
-            match device::get_or_create(&*secret_store) {
-                Ok(id) => tracing::info!(device_id = %id, "device_id resolvido"),
-                Err(err) => tracing::warn!(
-                    error = %err,
-                    "device_id indisponível; seguindo sem identidade estável"
-                ),
+            #[cfg(desktop)]
+            resolve_device_id(&*secret_store);
+            // setup runs on the UI thread, where the blocking Keystore call would deadlock.
+            #[cfg(mobile)]
+            {
+                let secret_store = secret_store.clone();
+                tauri::async_runtime::spawn_blocking(move || resolve_device_id(&*secret_store));
             }
 
             // Constrói o provedor (e o AuthManager, se OAuth) a partir da config
@@ -642,4 +647,14 @@ fn install_panic_hook(app: tauri::AppHandle) {
 
         default_hook(info);
     }));
+}
+
+fn resolve_device_id(secrets: &dyn secrets::SecretStore) {
+    match device::get_or_create(secrets) {
+        Ok(id) => tracing::info!(device_id = %id, "device_id resolvido"),
+        Err(err) => tracing::warn!(
+            error = %err,
+            "device_id indisponível; seguindo sem identidade estável"
+        ),
+    }
 }
