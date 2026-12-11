@@ -133,10 +133,6 @@ jobs:
   # Compila o backend para o target Android (cargo check). Sem isso, uma quebra
   # em código #[cfg(mobile)] só apareceria na hora da release — os demais jobs
   # compilam apenas o target desktop. Não builda APK: sem Gradle, sem keystore.
-  #
-  # DESABILITADO temporariamente junto com o build Android do release.yml
-  # (secrets ANDROID_* pendentes). Para reativar: remover o `if: false` abaixo
-  # e devolver `android-check` ao needs do job ci-passed.
   android-check:
     if: false
     runs-on: ubuntu-latest

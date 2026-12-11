@@ -132,11 +132,6 @@ jobs:
             echo "RELNOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
-  # DESABILITADO até os secrets ANDROID_KEYSTORE_BASE64 / ANDROID_KEY_ALIAS /
-  # ANDROID_KEYSTORE_PASSWORD serem configurados no GitHub (a validação de secrets
-  # abortava este job e derrubava o workflow inteiro a cada push na main).
-  # Para reativar: remover o `if: false` (ver
-  # https://jidvdij.github.io/slot2sync-site/docs/dev/guias/setup-tooling-pendente/).
   android:
     if: false
     needs: version
