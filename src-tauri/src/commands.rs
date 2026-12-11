@@ -8,8 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
-#[cfg(mobile)]
-use tauri::Listener;
 #[cfg(all(test, desktop, not(windows)))]
 use tauri::Manager;
 use tauri::{AppHandle, State};
@@ -230,6 +228,8 @@ async fn connect_oauth_mobile(
     use std::sync::Mutex;
     use tokio::sync::oneshot;
 
+    use crate::auth::deep_link;
+
     let auth = Arc::new(AuthManager::new_for(
         kind,
         state.http.clone(),
@@ -242,26 +242,21 @@ async fn connect_oauth_mobile(
     let expected_redirect = auth.mobile_redirect()?.to_string();
 
     let (tx, rx) = oneshot::channel::<String>();
-    let tx = Arc::new(Mutex::new(Some(tx)));
-
-    // O payload do evento `deep-link://new-url` é um array JSON de URLs.
-    let listener_id = {
-        let tx = tx.clone();
-        app.once("deep-link://new-url", move |event| {
-            let urls: Vec<String> = serde_json::from_str(event.payload()).unwrap_or_default();
-            if let Some(url) = urls.into_iter().find(|u| u.starts_with(&expected_redirect)) {
-                if let Some(sender) = tx.lock().unwrap().take() {
-                    let _ = sender.send(url);
+    let tx = Mutex::new(Some(tx));
+    let listener =
+        deep_link::listen_until_dropped(&app, deep_link::DEEP_LINK_EVENT, move |event| {
+            match deep_link::matching_redirect(event.payload(), &expected_redirect) {
+                Some(url) => {
+                    if let Some(sender) = tx.lock().unwrap().take() {
+                        let _ = sender.send(url);
+                    }
                 }
+                None => tracing::debug!("ignoring a deep link that is not this login's redirect"),
             }
-        })
-    };
+        });
 
     let result = auth.connect_mobile(&app, rx).await;
-    if result.is_err() {
-        app.unlisten(listener_id);
-        return result;
-    }
+    drop(listener);
     let status = result?;
     let remote = build_oauth_remote(kind, state.http.clone(), auth.clone(), state.db.clone());
     activate_provider(&state, kind, Some(auth), remote).await?;
