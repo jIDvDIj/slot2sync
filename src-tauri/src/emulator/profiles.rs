@@ -115,7 +115,7 @@ where
     None
 }
 
-#[cfg(mobile)]
+#[cfg(any(mobile, test))]
 async fn try_match_async<F, Fut>(
     root_display: &str,
     spec: &ProfileSpec,
@@ -126,17 +126,17 @@ where
     Fut: std::future::Future<Output = bool>,
 {
     // 1. Resolve a base: primeiro base_candidate existente, ou a própria raiz.
-    let base = if spec.base_candidates.is_empty() {
-        String::new()
-    } else {
-        let mut found = None;
-        for c in &spec.base_candidates {
-            if exists(c.clone()).await {
-                found = Some(c.clone());
-                break;
-            }
+    let mut found = None;
+    for c in &spec.base_candidates {
+        if exists(c.clone()).await {
+            found = Some(c.clone());
+            break;
         }
-        found?
+    }
+    let base = match found {
+        Some(c) => c,
+        None if can_match_at_root(spec) => String::new(),
+        None => return None,
     };
     let join_base = |d: &str| -> String {
         if base.is_empty() {
@@ -388,17 +388,26 @@ fn registry_match(_spec: &ProfileSpec) -> RegistryMatch {
     }
 }
 
+// The root itself may be the base: Android's tree picker cannot grant the
+// storage root, so users pick the emulator folder (e.g. PSP/) directly.
+// Without markers or required dirs that fallback would match any folder.
+fn can_match_at_root(spec: &ProfileSpec) -> bool {
+    spec.base_candidates.is_empty() || !spec.markers.is_empty() || !spec.required.is_empty()
+}
+
 /// Tenta casar um perfil com `root`. `None` quando a base ou os marcadores não
 /// batem.
 fn try_match(root: &Path, spec: &ProfileSpec) -> Option<EmulatorProfile> {
     // 1. Resolve a base: primeiro base_candidate existente, ou a própria raiz.
-    let base = if spec.base_candidates.is_empty() {
-        PathBuf::new()
-    } else {
-        spec.base_candidates
-            .iter()
-            .map(PathBuf::from)
-            .find(|c| root.join(c).is_dir())?
+    let found = spec
+        .base_candidates
+        .iter()
+        .map(PathBuf::from)
+        .find(|c| root.join(c).is_dir());
+    let base = match found {
+        Some(c) => c,
+        None if can_match_at_root(spec) => PathBuf::new(),
+        None => return None,
     };
     let base_abs = root.join(&base);
 
@@ -510,6 +519,75 @@ mod tests {
 
         let profile = try_match(tmp.path(), &spec).expect("deveria casar via base 'b'");
         assert_eq!(profile.saves_paths, vec![Path::new("b").join("SAVEDATA")]);
+    }
+
+    fn psp_like_spec() -> ProfileSpec {
+        let mut spec = synthetic_spec("Synthetic");
+        spec.base_candidates = vec!["PSP".into(), "memstick/PSP".into()];
+        spec.markers = vec!["SAVEDATA".into()];
+        spec.saves = vec!["SAVEDATA".into()];
+        spec
+    }
+
+    #[test]
+    fn try_match_falls_back_to_root_when_no_base_candidate_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("SAVEDATA")).unwrap();
+
+        let profile = try_match(tmp.path(), &psp_like_spec()).expect("root should be the base");
+        assert_eq!(profile.saves_paths, vec![PathBuf::from("SAVEDATA")]);
+    }
+
+    #[test]
+    fn try_match_prefers_base_candidate_over_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("SAVEDATA")).unwrap();
+        fs::create_dir_all(tmp.path().join("PSP").join("SAVEDATA")).unwrap();
+
+        let profile = try_match(tmp.path(), &psp_like_spec()).unwrap();
+        assert_eq!(profile.saves_paths, vec![Path::new("PSP").join("SAVEDATA")]);
+    }
+
+    #[test]
+    fn try_match_root_fallback_needs_markers_or_required() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut spec = synthetic_spec("Synthetic");
+        spec.base_candidates = vec!["PSP".into()];
+
+        assert!(try_match(tmp.path(), &spec).is_none());
+    }
+
+    async fn match_in(dirs: &[&str], spec: &ProfileSpec) -> Option<EmulatorProfile> {
+        let dirs: std::collections::HashSet<String> = dirs.iter().map(|d| d.to_string()).collect();
+        try_match_async("content://tree", spec, &mut |rel: String| {
+            let found = dirs.contains(&rel);
+            async move { found }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn try_match_async_falls_back_to_root_when_no_base_candidate_exists() {
+        let profile = match_in(&["SAVEDATA"], &psp_like_spec())
+            .await
+            .expect("root should be the base");
+        assert_eq!(profile.saves_paths, vec![PathBuf::from("SAVEDATA")]);
+    }
+
+    #[tokio::test]
+    async fn try_match_async_prefers_base_candidate_over_root() {
+        let profile = match_in(&["SAVEDATA", "PSP", "PSP/SAVEDATA"], &psp_like_spec())
+            .await
+            .unwrap();
+        assert_eq!(profile.saves_paths, vec![PathBuf::from("PSP/SAVEDATA")]);
+    }
+
+    #[tokio::test]
+    async fn try_match_async_root_fallback_needs_markers_or_required() {
+        let mut spec = synthetic_spec("Synthetic");
+        spec.base_candidates = vec!["PSP".into()];
+
+        assert!(match_in(&[], &spec).await.is_none());
     }
 
     #[test]
