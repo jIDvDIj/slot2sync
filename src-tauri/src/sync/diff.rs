@@ -18,12 +18,14 @@ use crate::storage::manifest::ManifestEntry;
 /// jogo/arquivo muito longos (comuns em coleções importadas de outros
 /// sistemas) podem estourar o limite de caminho do filesystem quando somados
 /// ao prefixo e ao caminho da pasta.
+#[cfg(desktop)]
 const TMP_NAME_HASH_THRESHOLD: usize = 200;
 
 /// Nome do arquivo temporário de gravação atômica para `name` (nome final,
 /// sem diretório). Prefixo por plataforma (ver `TMP_PREFIX_WINDOWS`/
 /// `TMP_PREFIX_UNIX`); nomes muito longos viram um hash curto do nome
 /// original em vez de `prefixo + nome`.
+#[cfg(desktop)]
 pub fn tmp_name(name: &str) -> String {
     let prefix = if cfg!(target_os = "windows") {
         TMP_PREFIX_WINDOWS

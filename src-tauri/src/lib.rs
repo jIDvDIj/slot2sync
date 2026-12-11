@@ -10,6 +10,7 @@ mod dropbox;
 mod emulator;
 mod error;
 mod events;
+#[cfg(desktop)]
 mod folder;
 mod games;
 mod locations;
@@ -160,6 +161,7 @@ pub fn run() {
                         Arc::new(onedrive::OneDriveClient::new(http.clone(), auth.clone()));
                     (Some(auth), Some(client))
                 }
+                #[cfg(desktop)]
                 Some(remote::ProviderKind::LocalFolder) => {
                     let path = db
                         .with_conn_blocking(storage::settings::folder_provider_path)
@@ -178,6 +180,9 @@ pub fn run() {
                         None => (None, None),
                     }
                 }
+                // Scoped storage keeps plain folder paths out of reach on mobile.
+                #[cfg(mobile)]
+                Some(remote::ProviderKind::LocalFolder) => (None, None),
                 None => (None, None),
             };
 
@@ -336,6 +341,7 @@ pub fn run() {
             commands::connect_google_drive,
             commands::connect_dropbox,
             commands::connect_onedrive,
+            #[cfg(desktop)]
             commands::connect_local_folder,
             commands::get_auth_status,
             commands::disconnect_provider,
@@ -384,10 +390,10 @@ pub fn run() {
             commands::restore_version,
             commands::pick_emulator_folder,
             commands::detect_emulator_mobile,
-            #[cfg(desktop)]
             commands::set_autostart,
             #[cfg(desktop)]
             commands::open_backup_folder,
+            #[cfg(desktop)]
             commands::export_diagnostics,
             #[cfg(desktop)]
             commands::reveal_backup_path,
