@@ -29,7 +29,7 @@ use crate::error::{AppError, AppResult};
 use crate::remote::ProviderKind;
 use crate::secrets::SecretStore;
 use oauth::OAuthConfig;
-use token_store::{StoredAuth, TokenStore};
+pub(crate) use token_store::{StoredAuth, TokenStore};
 
 /// Obtenção de tokens + email via o fluxo interativo completo (navegador +
 /// rede real). Isolado atrás de um trait para que `connect()` seja testável
