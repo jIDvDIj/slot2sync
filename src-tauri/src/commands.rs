@@ -236,6 +236,11 @@ async fn connect_oauth_mobile(
         state.secrets.clone(),
     ));
 
+    // Cada provedor volta por um custom scheme próprio (ver `OAuthConfig`), e
+    // o evento de deep link é global: sem esse filtro, um redirect de outro
+    // provedor completaria o fluxo errado.
+    let expected_redirect = auth.mobile_redirect()?.to_string();
+
     let (tx, rx) = oneshot::channel::<String>();
     let tx = Arc::new(Mutex::new(Some(tx)));
 
@@ -244,10 +249,7 @@ async fn connect_oauth_mobile(
         let tx = tx.clone();
         app.once("deep-link://new-url", move |event| {
             let urls: Vec<String> = serde_json::from_str(event.payload()).unwrap_or_default();
-            if let Some(url) = urls
-                .into_iter()
-                .find(|u| u.starts_with("com.slot2sync.app:/oauth2redirect"))
-            {
+            if let Some(url) = urls.into_iter().find(|u| u.starts_with(&expected_redirect)) {
                 if let Some(sender) = tx.lock().unwrap().take() {
                     let _ = sender.send(url);
                 }

@@ -19,10 +19,14 @@ Inclua, se possível:
 
 ## O que está fora de escopo
 
-- Relatórios sobre o `client_id` OAuth do Google estar "exposto" — ele não é
-  secreto por design (fluxo PKCE de app nativo, RFC 8252). O `client_secret`
-  de produção nunca é embutido no binário; fica só no proxy Cloudflare
-  Worker.
+- Relatórios sobre as credenciais OAuth embutidas no binário estarem
+  "expostas". Todos os clients do Slot2Sync são públicos (apps instalados):
+  a RFC 8252 e a documentação do Google partem do princípio de que um app
+  distribuído a dispositivos não guarda segredo, e o que protege a troca do
+  authorization code é o PKCE mais a validação de `state`. O
+  `client_secret` do client desktop do Google acompanha o binário porque o
+  token endpoint do Google o exige, e não é tratado como confidencial. Os
+  clients mobile e os de Dropbox e OneDrive não têm secret algum.
 - Relatórios de dependências com CVE já cobertos pelo `cargo-audit`/
   `cargo-deny` do CI ou pelo Dependabot — esses já são monitorados
   automaticamente.
@@ -31,6 +35,6 @@ Inclua, se possível:
 
 Este projeto sincroniza arquivos locais (saves/savestates de emuladores)
 com o Google Drive via uma conta que o próprio usuário conecta. O modelo de
-ameaça relevante é: proteção do refresh token no keyring/SQLite local,
-integridade do fluxo OAuth (PKCE, validação de `state`), e o proxy Worker
-que intermedia a troca de tokens sem expor o `client_secret`.
+ameaça relevante é: proteção do refresh token no keyring/SQLite local e
+integridade do fluxo OAuth (PKCE, validação de `state`, e o casamento do
+redirect recebido com o esperado).
