@@ -15,6 +15,7 @@ pub const EVT_SYNC_COMPLETED: &str = "sync:completed";
 pub const EVT_SYNC_ERROR: &str = "sync:error";
 /// Conflito detectado: ambos os lados mudaram desde o último sync.
 pub const EVT_SYNC_CONFLICT: &str = "sync:conflict";
+pub const EVT_CONFLICT_RESOLVE_PROGRESS: &str = "conflict:resolve-progress";
 /// Transição de `SyncState` — o frontend pode renderizar o estado atual
 /// deterministicamente a partir deste evento em vez de acumular os eventos
 /// discretos acima. Ver `sync::SyncState`.

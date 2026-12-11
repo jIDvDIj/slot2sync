@@ -24,6 +24,7 @@ export interface OverviewPageProps {
   onOpenEmulator: (name: string) => void;
   onAddEmulator: () => void;
   onOpenActivity: () => void;
+  onOpenConflicts: () => void;
 }
 
 const SKELETON_COUNT = 3;
@@ -39,6 +40,7 @@ export function OverviewPage({
   onOpenEmulator,
   onAddEmulator,
   onOpenActivity,
+  onOpenConflicts,
 }: OverviewPageProps) {
   const { t } = useTranslation();
   const now = useNow();
@@ -76,9 +78,18 @@ export function OverviewPage({
               tone={conflicts.length > 0 ? "danger" : "warning"}
               title={t("nav.issues", { count: attentionCount })}
               actions={
-                <Button variant="bordered" size="small" onClick={onOpenActivity}>
-                  {t("overview.review")}
-                </Button>
+                <>
+                  {conflicts.length > 0 ? (
+                    <Button variant="bordered" size="small" onClick={onOpenConflicts}>
+                      {t("conflict.resolve")}
+                    </Button>
+                  ) : null}
+                  {failedCount > 0 ? (
+                    <Button variant="bordered" size="small" onClick={onOpenActivity}>
+                      {t("overview.review")}
+                    </Button>
+                  ) : null}
+                </>
               }
             >
               {attentionParts.join(" · ")}

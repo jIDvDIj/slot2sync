@@ -9,6 +9,8 @@ import type {
   AuthStatus,
   BackupEntry,
   Conflict,
+  ConflictChoice,
+  ConflictChoiceResult,
   ConflictResolution,
   DiscoveredEmulator,
   EmulatorProfile,
@@ -291,6 +293,11 @@ export function resolveConflict(
   keep: ConflictResolution,
 ): Promise<void> {
   return invoke<void>("resolve_conflict", { emulator, category, relPath, keep });
+}
+
+/** Applies the choices in order; one result per item, progress via `conflict:resolve-progress`. */
+export function resolveConflicts(choices: ConflictChoice[]): Promise<ConflictChoiceResult[]> {
+  return invoke<ConflictChoiceResult[]>("resolve_conflicts", { choices });
 }
 
 /** Fila offline: arquivos que falharam (rede/arquivo em uso) e serão retentados. */

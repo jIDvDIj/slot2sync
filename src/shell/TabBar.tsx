@@ -13,7 +13,8 @@ type TabName = "overview" | "activity" | "settings";
 
 export function TabBar({ route, onNavigate, issueCount }: TabBarProps) {
   const { t } = useTranslation();
-  const selected: TabName = route.name === "emulator" ? "overview" : route.name;
+  const selected: TabName =
+    route.name === "emulator" || route.name === "conflicts" ? "overview" : route.name;
 
   const tabs: { name: TabName; icon: IconName; label: string }[] = [
     { name: "overview", icon: "grid", label: t("nav.overview") },

@@ -178,6 +178,46 @@ pub enum ConflictResolution {
     Remote,
 }
 
+/// One row of a batch resolution, with the mtimes the UI saw when it listed it. (→ ipc.ts)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictChoice {
+    pub emulator: String,
+    pub category: SyncCategory,
+    pub rel_path: String,
+    pub keep: ConflictResolution,
+    pub local_mtime_ms: i64,
+    pub remote_mtime_ms: i64,
+}
+
+/// `changed`: the conflict is gone or its mtimes moved since the UI listed it. (→ ipc.ts)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResolveOutcome {
+    Ok,
+    Changed,
+    Failed,
+}
+
+/// (→ ipc.ts)
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictChoiceResult {
+    pub emulator: String,
+    pub category: SyncCategory,
+    pub rel_path: String,
+    pub outcome: ResolveOutcome,
+    pub error: Option<AppError>,
+}
+
+/// Payload of `conflict:resolve-progress`. (→ ipc.ts)
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictResolveProgress {
+    pub completed: u32,
+    pub total: u32,
+}
+
 struct CategoryCtx {
     emulator: String,
     category: SyncCategory,
@@ -2156,24 +2196,106 @@ impl SyncEngine {
         rel_path: &str,
         keep: ConflictResolution,
     ) -> AppResult<()> {
-        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
         let conflict = self
-            .db
-            .with(move |conn| conflicts::get(conn, &emu, category, &rel))
+            .load_conflict(emulator, category, rel_path)
             .await?
             .ok_or_else(|| AppError::Other("conflito não encontrado".into()))?;
+        self.apply_resolution(&conflict, keep).await
+    }
 
+    /// Resolves each choice in order and keeps going past failures.
+    pub async fn resolve_conflicts(
+        &self,
+        choices: Vec<ConflictChoice>,
+    ) -> Vec<ConflictChoiceResult> {
+        if choices.is_empty() {
+            return Vec::new();
+        }
+        // Waits for a running sync instead of racing its writes; a sync started now waits for this.
+        let _guard = self.running.lock().await;
+        let total = choices.len() as u32;
+        self.publish_resolve_progress(0, total);
+
+        let mut results = Vec::with_capacity(choices.len());
+        for (done, choice) in (1..).zip(choices) {
+            let (outcome, error) = match self.resolve_choice(&choice).await {
+                Ok(outcome) => (outcome, None),
+                Err(err) => {
+                    tracing::warn!(emulator = %choice.emulator, file = %choice.rel_path, error = %err, "conflict resolution failed");
+                    (ResolveOutcome::Failed, Some(err))
+                }
+            };
+            results.push(ConflictChoiceResult {
+                emulator: choice.emulator,
+                category: choice.category,
+                rel_path: choice.rel_path,
+                outcome,
+                error,
+            });
+            self.publish_resolve_progress(done, total);
+        }
+        results
+    }
+
+    async fn resolve_choice(&self, choice: &ConflictChoice) -> AppResult<ResolveOutcome> {
+        let current = self
+            .load_conflict(&choice.emulator, choice.category, &choice.rel_path)
+            .await?
+            .filter(|c| {
+                c.local_mtime_ms == choice.local_mtime_ms
+                    && c.remote_mtime_ms == choice.remote_mtime_ms
+            });
+        let Some(conflict) = current else {
+            return Ok(ResolveOutcome::Changed);
+        };
+        self.apply_resolution(&conflict, choice.keep).await?;
+        Ok(ResolveOutcome::Ok)
+    }
+
+    fn publish_resolve_progress(&self, completed: u32, total: u32) {
+        self.bus
+            .publish(AppEvent::ConflictResolveProgress(ConflictResolveProgress {
+                completed,
+                total,
+            }));
+    }
+
+    async fn load_conflict(
+        &self,
+        emulator: &str,
+        category: SyncCategory,
+        rel_path: &str,
+    ) -> AppResult<Option<Conflict>> {
+        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
+        self.db
+            .with(move |conn| conflicts::get(conn, &emu, category, &rel))
+            .await
+    }
+
+    async fn apply_resolution(&self, c: &Conflict, keep: ConflictResolution) -> AppResult<()> {
         match keep {
-            ConflictResolution::Remote => self.resolve_keep_remote(&conflict).await?,
-            ConflictResolution::Local => self.resolve_keep_local(&conflict).await?,
+            ConflictResolution::Remote => self.resolve_keep_remote(c).await?,
+            ConflictResolution::Local => self.resolve_keep_local(c).await?,
         }
 
-        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
+        let (emu, category, rel) = (c.emulator.clone(), c.category, c.rel_path.clone());
         self.db
             .with(move |conn| conflicts::remove(conn, &emu, category, &rel))
             .await?;
-        tracing::info!(emulador = %emulator, arquivo = %rel_path, ?keep, "conflito resolvido");
+        tracing::info!(emulador = %c.emulator, arquivo = %c.rel_path, ?keep, "conflito resolvido");
         Ok(())
+    }
+
+    /// Where a resolution keeps the version it replaces.
+    fn conflict_backup_dest(&self, c: &Conflict) -> FileLoc {
+        let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+        let backup_base = FileLoc::from_path(
+            self.backup_dir
+                .join(&c.emulator)
+                .join(format!("conflito-{stamp}"))
+                .join(c.category.as_str()),
+        );
+        self.storage.join(&backup_base, &c.rel_path)
     }
 
     /// Mantém a versão remota: faz backup do local e baixa por cima.
@@ -2181,14 +2303,7 @@ impl SyncEngine {
         let remote_provider = self.remote()?;
         let dest = self.storage.loc_from_stored(&c.local_abs_path);
         if self.storage.exists(&dest).await {
-            let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-            let backup_base = FileLoc::from_path(
-                self.backup_dir
-                    .join(&c.emulator)
-                    .join(format!("conflito-{stamp}"))
-                    .join(c.category.as_str()),
-            );
-            let backup_dest = self.storage.join(&backup_base, &c.rel_path);
+            let backup_dest = self.conflict_backup_dest(c);
             self.storage.copy_to(&dest, &backup_dest).await?;
             tracing::info!(arquivo = %c.rel_path, backup = %backup_dest, "backup local antes de resolver conflito (manter versão remota)");
         }
@@ -2213,7 +2328,7 @@ impl SyncEngine {
         .await
     }
 
-    /// Mantém o local: envia a versão local por cima da remota.
+    /// Mantém o local: guarda a versão remota em backup e envia a local por cima.
     async fn resolve_keep_local(&self, c: &Conflict) -> AppResult<()> {
         let remote_provider = self.remote()?;
         let src = self.storage.loc_from_stored(&c.local_abs_path);
@@ -2221,6 +2336,14 @@ impl SyncEngine {
         let size_bytes = content.len() as i64;
         let content_hash = super::sha256_hex(&content);
         let local_mtime = self.storage.mtime_ms(&src).await?;
+
+        // Non-destructive: without a backup of the remote version, nothing is uploaded.
+        let replaced = remote_provider.download(&c.remote_file_id).await?;
+        let backup_dest = self.conflict_backup_dest(c);
+        self.storage
+            .write_atomic(&backup_dest, &replaced, Some(c.remote_mtime_ms))
+            .await?;
+        tracing::info!(file = %c.rel_path, backup = %backup_dest, "remote version backed up before keeping the local one");
         let device = self
             .db
             .with(settings::device_name)

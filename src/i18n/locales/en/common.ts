@@ -21,6 +21,7 @@ export const common = {
     sidebar: "Main navigation",
     overview: "Overview",
     activity: "Activity",
+    conflicts: "Conflicts",
     settings: "Settings",
     emulators: "Emulators",
     addEmulator: "Add Emulator",
