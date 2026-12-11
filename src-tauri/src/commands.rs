@@ -202,7 +202,10 @@ async fn connect_oauth_desktop(
 /// redirect caso o app já esteja rodando em background.
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn connect_google_drive(state: State<'_, AppState>) -> AppResult<AuthStatus> {
+pub async fn connect_google_drive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<AuthStatus> {
     connect_oauth_mobile(ProviderKind::GoogleDrive, app, state).await
 }
 
@@ -269,6 +272,7 @@ async fn connect_oauth_mobile(
 /// Conecta a uma pasta local ou de rede como provedor de storage — sem
 /// OAuth: só valida que o caminho existe e é gravável. Cria a pasta se ainda
 /// não existir (comportamento útil para um caminho de rede recém-mapeado).
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn connect_local_folder(
     state: State<'_, AppState>,
@@ -277,6 +281,7 @@ pub async fn connect_local_folder(
     connect_local_folder_impl(&state, path).await
 }
 
+#[cfg(desktop)]
 async fn connect_local_folder_impl(
     state: &State<'_, AppState>,
     path: String,
@@ -323,7 +328,8 @@ async fn get_auth_status_impl(state: &State<'_, AppState>) -> AppResult<AuthStat
         None => Ok(AuthStatus::disconnected()),
         Some(ProviderKind::LocalFolder) => {
             let path = state.db.with(settings::folder_provider_path).await?;
-            let connected = path.as_deref().is_some_and(|p| PathBuf::from(p).is_dir());
+            let connected =
+                cfg!(desktop) && path.as_deref().is_some_and(|p| PathBuf::from(p).is_dir());
             Ok(AuthStatus {
                 connected,
                 email: None,
@@ -917,15 +923,14 @@ pub async fn sync_now(state: State<'_, AppState>) -> AppResult<SyncSummary> {
 /// (apenas em desktop; em mobile permanece `false`).
 #[tauri::command]
 pub async fn get_settings(app: AppHandle, state: State<'_, AppState>) -> AppResult<Settings> {
-    let mut settings = state.db.with(settings::load).await?;
+    let settings = state.db.with(settings::load).await?;
     #[cfg(desktop)]
-    {
-        settings.autostart = autostart_enabled(&app)?;
-    }
+    let settings = Settings {
+        autostart: autostart_enabled(&app)?,
+        ..settings
+    };
     #[cfg(not(desktop))]
-    {
-        let _ = &app;
-    }
+    let _ = &app;
     Ok(settings)
 }
 
@@ -959,12 +964,6 @@ fn autostart_enabled(app: &AppHandle) -> AppResult<bool> {
     app.autolaunch()
         .is_enabled()
         .map_err(|e| AppError::Other(format!("autostart indisponível: {e}")))
-}
-
-/// No mobile o conceito não existe — sempre `false`.
-#[cfg(mobile)]
-fn autostart_enabled(_app: &AppHandle) -> AppResult<bool> {
-    Ok(false)
 }
 
 /// Gera um `.zip` de diagnóstico na pasta de Downloads do usuário
