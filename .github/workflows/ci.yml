@@ -105,7 +105,7 @@ jobs:
 
   # Varredura de segredos no diff do PR (gitleaks). Complementa o secret
   # scanning nativo do GitHub, que só reconhece formatos de provedores
-  # conhecidos — pega também padrões "nossos" (ex.: PROXY_SECRET).
+  # conhecidos — pega também um `.env` commitado por engano.
   secrets:
     runs-on: ubuntu-latest
     steps:

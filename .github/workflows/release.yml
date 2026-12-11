@@ -132,8 +132,8 @@ jobs:
             echo "RELNOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
-  # DESABILITADO até os secrets ANDROID_KEYSTORE_BASE64 / ANDROID_STORE_PASSWORD /
-  # ANDROID_KEY_PASSWORD serem configurados no GitHub (a validação de secrets
+  # DESABILITADO até os secrets ANDROID_KEYSTORE_BASE64 / ANDROID_KEY_ALIAS /
+  # ANDROID_KEYSTORE_PASSWORD serem configurados no GitHub (a validação de secrets
   # abortava este job e derrubava o workflow inteiro a cada push na main).
   # Para reativar: remover o `if: false` (ver
   # https://jidvdij.github.io/slot2sync-site/docs/dev/guias/setup-tooling-pendente/).
@@ -177,16 +177,14 @@ jobs:
 
       - name: Validar secrets
         env:
-          SLOT2SYNC_GOOGLE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_ID }}
-          SLOT2SYNC_TOKEN_PROXY_URL: ${{ secrets.SLOT2SYNC_TOKEN_PROXY_URL }}
-          SLOT2SYNC_PROXY_SECRET: ${{ secrets.SLOT2SYNC_PROXY_SECRET }}
+          SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
           missing=()
-          for v in SLOT2SYNC_GOOGLE_CLIENT_ID SLOT2SYNC_TOKEN_PROXY_URL SLOT2SYNC_PROXY_SECRET \
-                    ANDROID_KEYSTORE_BASE64 ANDROID_STORE_PASSWORD ANDROID_KEY_PASSWORD; do
+          for v in SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID ANDROID_KEYSTORE_BASE64 \
+                    ANDROID_KEY_ALIAS ANDROID_KEYSTORE_PASSWORD; do
             [ -z "${!v}" ] && missing+=($v)
           done
           if [ ${#missing[@]} -ne 0 ]; then
@@ -201,23 +199,54 @@ jobs:
           mv tauri.conf.tmp src-tauri/tauri.conf.json
 
       - name: Decodificar keystore
-        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > slot2sync.jks
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > slot2sync.jks
+          if [ ! -s slot2sync.jks ]; then
+            echo "::error::Keystore is empty or invalid; the APK would be unsigned."
+            exit 1
+          fi
+
+      # De onde o Gradle lê a assinatura (ver gen/android/app/build.gradle.kts).
+      # Os valores vêm por env, e não interpolados no script, para não passarem
+      # pela linha de comando.
+      - name: Escrever keystore.properties
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_PATH: ${{ github.workspace }}/slot2sync.jks
+        run: |
+          umask 077
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=$KEYSTORE_PATH
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEYSTORE_PASSWORD
+          EOF
+
+      # TAURI_CONFIG is a JSON merge patch that replaces arrays, so the list
+      # starts from tauri.conf.json. build.rs fails if the scheme is missing.
+      - name: Register the Google scheme in the deep-link config
+        env:
+          SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
+        run: |
+          prefix="${SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID%.apps.googleusercontent.com}"
+          config=$(jq -c --arg scheme "com.googleusercontent.apps.$prefix" \
+            '{plugins: {"deep-link": {mobile: (.plugins["deep-link"].mobile
+              + [{scheme: [$scheme], pathPrefix: ["/oauth2redirect"]}])}}}' \
+            src-tauri/tauri.conf.json)
+          echo "TAURI_CONFIG=$config" >> "$GITHUB_ENV"
 
       - name: Build APK Android (aarch64)
         env:
-          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/slot2sync.jks
-          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: retrosync
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
-          SLOT2SYNC_GOOGLE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_ID }}
-          SLOT2SYNC_TOKEN_PROXY_URL: ${{ secrets.SLOT2SYNC_TOKEN_PROXY_URL }}
-          SLOT2SYNC_PROXY_SECRET: ${{ secrets.SLOT2SYNC_PROXY_SECRET }}
+          SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
         run: npm run tauri android build -- --target aarch64
 
       - name: Remover keystore
         if: always()
-        run: rm -f slot2sync.jks
+        run: rm -f slot2sync.jks src-tauri/gen/android/keystore.properties
 
       - name: Upload APK e AAB para a release
         uses: softprops/action-gh-release@v3
@@ -266,13 +295,11 @@ jobs:
         shell: bash
         env:
           SLOT2SYNC_GOOGLE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_ID }}
-          SLOT2SYNC_TOKEN_PROXY_URL: ${{ secrets.SLOT2SYNC_TOKEN_PROXY_URL }}
-          SLOT2SYNC_PROXY_SECRET: ${{ secrets.SLOT2SYNC_PROXY_SECRET }}
+          SLOT2SYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_SECRET }}
         run: |
           missing=()
           if [ -z "$SLOT2SYNC_GOOGLE_CLIENT_ID" ]; then missing+=(SLOT2SYNC_GOOGLE_CLIENT_ID); fi
-          if [ -z "$SLOT2SYNC_TOKEN_PROXY_URL" ]; then missing+=(SLOT2SYNC_TOKEN_PROXY_URL); fi
-          if [ -z "$SLOT2SYNC_PROXY_SECRET" ]; then missing+=(SLOT2SYNC_PROXY_SECRET); fi
+          if [ -z "$SLOT2SYNC_GOOGLE_CLIENT_SECRET" ]; then missing+=(SLOT2SYNC_GOOGLE_CLIENT_SECRET); fi
           if [ ${#missing[@]} -ne 0 ]; then
             echo "::error::Secrets de credenciais ausentes: ${missing[*]} — release abortada para não publicar um binário sem credenciais."
             exit 1
@@ -363,8 +390,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SLOT2SYNC_GOOGLE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_ID }}
-          SLOT2SYNC_TOKEN_PROXY_URL: ${{ secrets.SLOT2SYNC_TOKEN_PROXY_URL }}
-          SLOT2SYNC_PROXY_SECRET: ${{ secrets.SLOT2SYNC_PROXY_SECRET }}
+          SLOT2SYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_SECRET }}
           # Assinatura Ed25519 dos artefatos de atualização. Ausentes, o passo
           # acima já desligou `createUpdaterArtifacts` e o build ignora as duas.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
