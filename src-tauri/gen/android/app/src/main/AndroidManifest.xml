@@ -29,8 +29,8 @@
                 <action android:name="org.chromium.arc.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.slot2sync.app" />
-                
+                <data android:scheme="msauth" />
+                <data android:host="com.slot2sync.app" />
                 
                 
                 

@@ -1,9 +1,16 @@
-//! Fluxo OAuth2 com PKCE e redirect loopback (RFC 8252) para apps nativos.
+//! Fluxo OAuth2 com PKCE (RFC 8252) para apps nativos, em duas variantes de
+//! redirect: loopback no desktop e custom scheme no mobile.
 //!
-//! Sequência: gera `code_verifier`/`code_challenge`, sobe um listener TCP em
+//! Desktop: gera `code_verifier`/`code_challenge`, sobe um listener TCP em
 //! porta efêmera de 127.0.0.1, abre o navegador do sistema na tela de
-//! consentimento do Google e aguarda o redirect com o authorization code,
-//! que é então trocado por tokens no token endpoint.
+//! consentimento e aguarda o redirect com o authorization code.
+//!
+//! Mobile: o redirect é um custom scheme registrado pelo app (ver
+//! `OAuthConfig::mobile_redirect`), entregue de volta pelo SO como deep link.
+//!
+//! Nos dois casos o code é trocado por tokens direto no token endpoint do
+//! provedor. Os clients são todos públicos: o que protege a troca é o PKCE
+//! mais o `state`, não um segredo embutido no binário.
 
 use std::time::Duration;
 
@@ -17,13 +24,11 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{AppError, AppResult};
 
-/// Sufixo do redirect URI mobile: o Worker recebe o code do provedor e faz um
-/// 302 para o deep link `com.slot2sync.app:/oauth2redirect`. O redirect URI
-/// completo é `{token_proxy_url}/oauth/callback` e deve estar registrado no
-/// console OAuth do provedor. Só o Google exige o Worker (ver `OAuthConfig`);
-/// Dropbox e Microsoft aceitam PKCE puro sem client secret.
-#[cfg(mobile)]
-pub const MOBILE_REDIRECT_SUFFIX: &str = "/oauth/callback";
+/// Caminho comum aos redirects mobile, logo após o custom scheme de cada
+/// provedor. O intent-filter registrado em `tauri.conf.json` casa só pelo
+/// scheme (o Android ignora filtro de path quando a URI não tem host), então
+/// quem confere o caminho é o filtro do deep link em `commands.rs`.
+const MOBILE_REDIRECT_PATH: &str = "/oauth2redirect";
 
 const GOOGLE_AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
@@ -77,6 +82,17 @@ pub enum UserinfoStrategy {
     MicrosoftGraph,
 }
 
+/// Lê uma credencial embutida em build-time (`option_env!`, ver `build.rs`),
+/// com fallback para o ambiente de runtime. `option_env!` só enxerga literal,
+/// então cada chave precisa da sua própria expansão.
+macro_rules! embedded_env {
+    ($key:literal) => {
+        option_env!($key)
+            .map(str::to_owned)
+            .or_else(|| std::env::var($key).ok())
+    };
+}
+
 #[derive(Clone)]
 pub struct OAuthConfig {
     pub client_id: String,
@@ -84,17 +100,16 @@ pub struct OAuthConfig {
     pub token_endpoint: String,
     pub scope: String,
     pub userinfo: UserinfoStrategy,
-    /// URL do proxy Cloudflare Worker que guarda o client_secret (produção).
-    /// Quando presente, `exchange_code` e `refresh_access_token` chamam o
-    /// Worker em vez do token endpoint do provedor diretamente. Só o Google
-    /// precisa disso — Dropbox e Microsoft suportam PKCE puro (client
-    /// público, sem secret) para apps nativos.
-    pub token_proxy_url: Option<String>,
-    /// Shared secret enviado no header `X-Proxy-Secret` para impedir que
-    /// terceiros esgotem a quota do Worker.
-    pub proxy_secret: Option<String>,
-    /// Fallback para desenvolvimento local sem Worker configurado (Google).
+    /// Secret do client, exigido só pelo Google: o token endpoint recusa a
+    /// troca do authorization code sem ele, mesmo com PKCE. Num client
+    /// instalado ele não é confidencial — RFC 8252 e a própria doc do Google
+    /// partem do princípio de que apps distribuídos a dispositivos não
+    /// guardam segredo. Dropbox e Microsoft aceitam PKCE puro e ficam `None`.
     pub client_secret: Option<String>,
+    /// Redirect URI do fluxo mobile: um custom scheme que o app registra e o
+    /// SO devolve como deep link. `None` no desktop, onde o redirect é o
+    /// loopback em `127.0.0.1` (ver `authorize_interactive`).
+    pub mobile_redirect: Option<String>,
     /// Parâmetros extra da URL de autorização que pedem um refresh token —
     /// cada provedor tem sua própria convenção (Google: `access_type=offline`
     /// e `prompt=consent`; Dropbox: `token_access_type=offline`; Microsoft já
@@ -103,77 +118,100 @@ pub struct OAuthConfig {
 }
 
 impl OAuthConfig {
-    /// Monta a config do provedor a partir das variáveis `SLOT2SYNC_*`
-    /// embutidas em build-time (ver `build.rs`) — `option_env!` só enxerga
-    /// literais, então cada provedor precisa do próprio `option_env!` aqui.
+    /// Monta a config do provedor a partir das variáveis `SLOT2SYNC_*`.
+    /// Devolve `None` quando o client ID daquele provedor não foi embutido —
+    /// o provedor apenas some da UI, sem derrubar o app.
     pub fn from_env(provider: crate::remote::ProviderKind) -> Option<Self> {
         use crate::remote::ProviderKind;
         match provider {
-            ProviderKind::GoogleDrive => {
-                let client_id = option_env!("SLOT2SYNC_GOOGLE_CLIENT_ID")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_GOOGLE_CLIENT_ID").ok())?;
-                let token_proxy_url = option_env!("SLOT2SYNC_TOKEN_PROXY_URL")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_TOKEN_PROXY_URL").ok());
-                let proxy_secret = option_env!("SLOT2SYNC_PROXY_SECRET")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_PROXY_SECRET").ok());
-                let client_secret = option_env!("SLOT2SYNC_GOOGLE_CLIENT_SECRET")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_GOOGLE_CLIENT_SECRET").ok());
-                Some(Self {
-                    client_id,
-                    auth_endpoint: GOOGLE_AUTH_ENDPOINT.to_string(),
-                    token_endpoint: GOOGLE_TOKEN_ENDPOINT.to_string(),
-                    scope: GOOGLE_SCOPE.to_string(),
-                    userinfo: UserinfoStrategy::GoogleOidc,
-                    token_proxy_url,
-                    proxy_secret,
-                    client_secret,
-                    extra_auth_params: &[("access_type", "offline"), ("prompt", "consent")],
-                })
-            }
-            ProviderKind::Dropbox => {
-                let client_id = option_env!("SLOT2SYNC_DROPBOX_CLIENT_ID")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_DROPBOX_CLIENT_ID").ok())?;
-                Some(Self {
-                    client_id,
-                    auth_endpoint: DROPBOX_AUTH_ENDPOINT.to_string(),
-                    token_endpoint: DROPBOX_TOKEN_ENDPOINT.to_string(),
-                    scope: DROPBOX_SCOPE.to_string(),
-                    userinfo: UserinfoStrategy::DropboxAccount,
-                    token_proxy_url: option_env!("SLOT2SYNC_DROPBOX_TOKEN_PROXY_URL")
-                        .map(str::to_owned)
-                        .or_else(|| std::env::var("SLOT2SYNC_DROPBOX_TOKEN_PROXY_URL").ok()),
-                    proxy_secret: None,
-                    client_secret: None,
-                    extra_auth_params: &[("token_access_type", "offline")],
-                })
-            }
-            ProviderKind::OneDrive => {
-                let client_id = option_env!("SLOT2SYNC_ONEDRIVE_CLIENT_ID")
-                    .map(str::to_owned)
-                    .or_else(|| std::env::var("SLOT2SYNC_ONEDRIVE_CLIENT_ID").ok())?;
-                Some(Self {
-                    client_id,
-                    auth_endpoint: MICROSOFT_AUTH_ENDPOINT.to_string(),
-                    token_endpoint: MICROSOFT_TOKEN_ENDPOINT.to_string(),
-                    scope: MICROSOFT_SCOPE.to_string(),
-                    userinfo: UserinfoStrategy::MicrosoftGraph,
-                    token_proxy_url: option_env!("SLOT2SYNC_ONEDRIVE_TOKEN_PROXY_URL")
-                        .map(str::to_owned)
-                        .or_else(|| std::env::var("SLOT2SYNC_ONEDRIVE_TOKEN_PROXY_URL").ok()),
-                    proxy_secret: None,
-                    client_secret: None,
-                    extra_auth_params: &[],
-                })
-            }
+            ProviderKind::GoogleDrive => Self::google(),
+            ProviderKind::Dropbox => Self::dropbox(),
+            ProviderKind::OneDrive => Self::onedrive(),
             // Pasta local/rede não usa OAuth — nunca deveria chegar aqui.
             ProviderKind::LocalFolder => None,
         }
     }
+
+    /// Google usa um client por plataforma: no mobile o tipo Android/iOS, sem
+    /// secret e com redirect no client ID invertido; no desktop o tipo
+    /// "Aplicativo para computador", com loopback e secret não confidencial.
+    fn google() -> Option<Self> {
+        let (client_id, client_secret, mobile_redirect) = if cfg!(mobile) {
+            let id = embedded_env!("SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID")?;
+            let redirect = google_reverse_redirect(&id);
+            (id, None, Some(redirect))
+        } else {
+            (
+                embedded_env!("SLOT2SYNC_GOOGLE_CLIENT_ID")?,
+                embedded_env!("SLOT2SYNC_GOOGLE_CLIENT_SECRET"),
+                None,
+            )
+        };
+        Some(Self {
+            client_id,
+            auth_endpoint: GOOGLE_AUTH_ENDPOINT.to_string(),
+            token_endpoint: GOOGLE_TOKEN_ENDPOINT.to_string(),
+            scope: GOOGLE_SCOPE.to_string(),
+            userinfo: UserinfoStrategy::GoogleOidc,
+            client_secret,
+            mobile_redirect,
+            extra_auth_params: &[("access_type", "offline"), ("prompt", "consent")],
+        })
+    }
+
+    /// Dropbox usa o mesmo client (app key) nas duas plataformas. O redirect
+    /// mobile default segue a convenção `db-<app key>://`, mas continua
+    /// sobrescrevível: o console exige que a URI esteja registrada lá, e
+    /// quem registra escolhe o formato.
+    fn dropbox() -> Option<Self> {
+        let client_id = embedded_env!("SLOT2SYNC_DROPBOX_CLIENT_ID")?;
+        let mobile_redirect = embedded_env!("SLOT2SYNC_DROPBOX_MOBILE_REDIRECT")
+            .or_else(|| Some(format!("db-{client_id}:/{MOBILE_REDIRECT_PATH}")));
+        Some(Self {
+            client_id,
+            auth_endpoint: DROPBOX_AUTH_ENDPOINT.to_string(),
+            token_endpoint: DROPBOX_TOKEN_ENDPOINT.to_string(),
+            scope: DROPBOX_SCOPE.to_string(),
+            userinfo: UserinfoStrategy::DropboxAccount,
+            client_secret: None,
+            mobile_redirect,
+            extra_auth_params: &[("token_access_type", "offline")],
+        })
+    }
+
+    /// Microsoft usa o mesmo client público nas duas plataformas. O redirect
+    /// mobile (`msauth://<package>/<hash da assinatura>`) embute o hash do
+    /// keystore, que não é derivável daqui: vem da env var, e sem ela o
+    /// login mobile falha com mensagem explícita (ver `require_mobile_redirect`).
+    fn onedrive() -> Option<Self> {
+        Some(Self {
+            client_id: embedded_env!("SLOT2SYNC_ONEDRIVE_CLIENT_ID")?,
+            auth_endpoint: MICROSOFT_AUTH_ENDPOINT.to_string(),
+            token_endpoint: MICROSOFT_TOKEN_ENDPOINT.to_string(),
+            scope: MICROSOFT_SCOPE.to_string(),
+            userinfo: UserinfoStrategy::MicrosoftGraph,
+            client_secret: None,
+            mobile_redirect: embedded_env!("SLOT2SYNC_ONEDRIVE_MOBILE_REDIRECT"),
+            extra_auth_params: &[],
+        })
+    }
+
+    /// Redirect mobile do provedor, ou erro explicando qual credencial falta.
+    /// O comando Tauri usa isto para filtrar o deep link que chega.
+    pub fn require_mobile_redirect(&self) -> AppResult<&str> {
+        self.mobile_redirect.as_deref().ok_or_else(|| {
+            AppError::Auth(
+                "redirect mobile não configurado para este provedor (veja .env.example)".into(),
+            )
+        })
+    }
+}
+
+/// The scheme must also be registered in the deep-link config, which the
+/// Android build receives through `--config` (see `.env.example`).
+fn google_reverse_redirect(client_id: &str) -> String {
+    let scheme = super::google_scheme::google_mobile_scheme(client_id);
+    format!("{scheme}:{MOBILE_REDIRECT_PATH}")
 }
 
 #[derive(Debug, Deserialize)]
@@ -237,10 +275,10 @@ pub async fn authorize_interactive(
     exchange_code(http, config, &code, &pkce.verifier, &redirect_uri).await
 }
 
-/// Fluxo OAuth mobile: abre o browser com o redirect URI do Worker como destino.
-/// O Worker recebe o code do Google, faz um 302 para o deep link do app e este
-/// captura via `deep-link://new-url`. O chamador configura o listener e passa o
-/// Receiver pelo `redirect_rx`.
+/// Fluxo OAuth mobile: abre o browser com o custom scheme do app como redirect.
+/// O provedor devolve o code direto ao app, que o SO entrega como deep link e o
+/// chamador repassa pelo `redirect_rx` (o listener é montado antes de abrir o
+/// browser, para não perder o redirect se o app já estiver em background).
 #[cfg(mobile)]
 pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
     http: &reqwest::Client,
@@ -250,18 +288,7 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
 ) -> AppResult<TokenResponse> {
     use tauri_plugin_opener::OpenerExt;
 
-    // O redirect URI é o Worker + sufixo; deve estar registrado no console
-    // OAuth do provedor.
-    let redirect_uri = config
-        .token_proxy_url
-        .as_deref()
-        .map(|base| format!("{base}{MOBILE_REDIRECT_SUFFIX}"))
-        .ok_or_else(|| {
-            AppError::Auth(
-                "token proxy não configurado para este provedor — necessário para OAuth mobile"
-                    .into(),
-            )
-        })?;
+    let redirect_uri = config.require_mobile_redirect()?.to_string();
 
     let pkce = generate_pkce();
     let state = random_state();
@@ -298,7 +325,7 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
 
     if let Some(err) = error {
         return Err(AppError::Auth(format!(
-            "autorização negada pelo Google: {err}"
+            "autorização negada pelo provedor: {err}"
         )));
     }
     if recv_state.as_deref() != Some(&state) {
@@ -314,7 +341,7 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
 /// Monta a URL de consentimento OAuth2+PKCE, com os parâmetros extras de cada
 /// provedor (ver `OAuthConfig::extra_auth_params`). Compartilhada pelas
 /// variantes desktop e mobile de `authorize_interactive*` — só a origem do
-/// `redirect_uri` (loopback local vs. Worker) muda entre elas.
+/// `redirect_uri` (loopback local vs. custom scheme) muda entre elas.
 fn build_auth_url(
     config: &OAuthConfig,
     redirect_uri: &str,
@@ -436,15 +463,6 @@ async fn exchange_code(
     verifier: &str,
     redirect_uri: &str,
 ) -> AppResult<TokenResponse> {
-    if let Some(proxy) = &config.token_proxy_url {
-        let url = format!("{proxy}/token");
-        let body = serde_json::json!({
-            "code": code,
-            "code_verifier": verifier,
-            "redirect_uri": redirect_uri,
-        });
-        return post_token_proxy(http, &url, &body, config.proxy_secret.as_deref()).await;
-    }
     let mut form = vec![
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -463,11 +481,6 @@ pub async fn refresh_access_token(
     config: &OAuthConfig,
     refresh_token: &str,
 ) -> AppResult<TokenResponse> {
-    if let Some(proxy) = &config.token_proxy_url {
-        let url = format!("{proxy}/refresh");
-        let body = serde_json::json!({ "refresh_token": refresh_token });
-        return post_token_proxy(http, &url, &body, config.proxy_secret.as_deref()).await;
-    }
     let mut form = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
@@ -490,27 +503,6 @@ async fn post_token_at(
         let body = response.text().await.unwrap_or_default();
         return Err(AppError::Auth(format!(
             "token endpoint retornou {status}: {body}"
-        )));
-    }
-    Ok(response.json::<TokenResponse>().await?)
-}
-
-async fn post_token_proxy(
-    http: &reqwest::Client,
-    url: &str,
-    body: &serde_json::Value,
-    proxy_secret: Option<&str>,
-) -> AppResult<TokenResponse> {
-    let mut request = http.post(url).json(body);
-    if let Some(secret) = proxy_secret {
-        request = request.header("X-Proxy-Secret", secret);
-    }
-    let response = request.send().await?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(AppError::Auth(format!(
-            "proxy de token retornou {status}: {text}"
         )));
     }
     Ok(response.json::<TokenResponse>().await?)
@@ -662,9 +654,8 @@ mod tests {
             token_endpoint: DROPBOX_TOKEN_ENDPOINT.to_string(),
             scope: DROPBOX_SCOPE.to_string(),
             userinfo: UserinfoStrategy::DropboxAccount,
-            token_proxy_url: None,
-            proxy_secret: None,
             client_secret: None,
+            mobile_redirect: None,
             extra_auth_params: &[("token_access_type", "offline")],
         };
         let url = build_auth_url(
@@ -694,9 +685,8 @@ mod tests {
             token_endpoint: "://endpoint-invalido".into(),
             scope: "x".into(),
             userinfo: UserinfoStrategy::GoogleOidc,
-            token_proxy_url: None,
-            proxy_secret: None,
             client_secret: None,
+            mobile_redirect: None,
             extra_auth_params: &[],
         };
         let err = build_auth_url(&config, "http://127.0.0.1:1", "c", "s").unwrap_err();
@@ -726,7 +716,7 @@ mod tests {
     /// Cada teste só toca as env vars do seu próprio provedor; os nomes não se
     /// sobrepõem entre testes, então rodar em paralelo é seguro.
     #[test]
-    fn from_env_google_le_proxy_e_client_secret_da_env_var_de_runtime() {
+    fn from_env_google_le_client_id_e_secret_da_env_var_de_runtime() {
         use crate::remote::ProviderKind;
 
         // Credencial embutida no binário: ver o comentário do bloco.
@@ -735,35 +725,30 @@ mod tests {
         }
 
         std::env::remove_var("SLOT2SYNC_GOOGLE_CLIENT_ID");
-        std::env::remove_var("SLOT2SYNC_TOKEN_PROXY_URL");
-        std::env::remove_var("SLOT2SYNC_PROXY_SECRET");
         std::env::remove_var("SLOT2SYNC_GOOGLE_CLIENT_SECRET");
         assert!(OAuthConfig::from_env(ProviderKind::GoogleDrive).is_none());
 
         std::env::set_var("SLOT2SYNC_GOOGLE_CLIENT_ID", "google-client-teste");
-        std::env::set_var("SLOT2SYNC_TOKEN_PROXY_URL", "https://proxy.teste");
-        std::env::set_var("SLOT2SYNC_PROXY_SECRET", "s3gredo");
-        std::env::set_var("SLOT2SYNC_GOOGLE_CLIENT_SECRET", "client-secret-dev");
+        std::env::set_var("SLOT2SYNC_GOOGLE_CLIENT_SECRET", "client-secret-desktop");
         let config = OAuthConfig::from_env(ProviderKind::GoogleDrive).unwrap();
         assert_eq!(config.client_id, "google-client-teste");
         assert_eq!(config.auth_endpoint, GOOGLE_AUTH_ENDPOINT);
         assert_eq!(config.token_endpoint, GOOGLE_TOKEN_ENDPOINT);
         assert_eq!(config.scope, GOOGLE_SCOPE);
         assert!(matches!(config.userinfo, UserinfoStrategy::GoogleOidc));
+        // O client Desktop do Google exige secret na troca do code; o mobile
+        // usa o client Android/iOS e nunca chega aqui.
         assert_eq!(
-            config.token_proxy_url.as_deref(),
-            Some("https://proxy.teste")
+            config.client_secret.as_deref(),
+            Some("client-secret-desktop")
         );
-        assert_eq!(config.proxy_secret.as_deref(), Some("s3gredo"));
-        assert_eq!(config.client_secret.as_deref(), Some("client-secret-dev"));
+        assert!(config.mobile_redirect.is_none());
         assert_eq!(
             config.extra_auth_params,
             &[("access_type", "offline"), ("prompt", "consent")]
         );
 
         std::env::remove_var("SLOT2SYNC_GOOGLE_CLIENT_ID");
-        std::env::remove_var("SLOT2SYNC_TOKEN_PROXY_URL");
-        std::env::remove_var("SLOT2SYNC_PROXY_SECRET");
         std::env::remove_var("SLOT2SYNC_GOOGLE_CLIENT_SECRET");
     }
 
@@ -777,25 +762,35 @@ mod tests {
         }
 
         std::env::remove_var("SLOT2SYNC_DROPBOX_CLIENT_ID");
-        std::env::remove_var("SLOT2SYNC_DROPBOX_TOKEN_PROXY_URL");
+        std::env::remove_var("SLOT2SYNC_DROPBOX_MOBILE_REDIRECT");
         assert!(OAuthConfig::from_env(ProviderKind::Dropbox).is_none());
 
         std::env::set_var("SLOT2SYNC_DROPBOX_CLIENT_ID", "dropbox-client-teste");
-        std::env::set_var("SLOT2SYNC_DROPBOX_TOKEN_PROXY_URL", "https://proxy.teste");
         let config = OAuthConfig::from_env(ProviderKind::Dropbox).unwrap();
         assert_eq!(config.client_id, "dropbox-client-teste");
         assert_eq!(config.token_endpoint, DROPBOX_TOKEN_ENDPOINT);
         assert_eq!(config.scope, DROPBOX_SCOPE);
         assert!(matches!(config.userinfo, UserinfoStrategy::DropboxAccount));
-        assert_eq!(
-            config.token_proxy_url.as_deref(),
-            Some("https://proxy.teste")
-        );
+        // Client público: PKCE puro, sem secret.
         assert!(config.client_secret.is_none());
-        assert!(config.proxy_secret.is_none());
+        // Sem override, o redirect mobile sai da convenção `db-<app key>://`.
+        assert_eq!(
+            config.mobile_redirect.as_deref(),
+            Some("db-dropbox-client-teste://oauth2redirect")
+        );
+
+        std::env::set_var(
+            "SLOT2SYNC_DROPBOX_MOBILE_REDIRECT",
+            "db-outro://oauth2redirect",
+        );
+        let config = OAuthConfig::from_env(ProviderKind::Dropbox).unwrap();
+        assert_eq!(
+            config.mobile_redirect.as_deref(),
+            Some("db-outro://oauth2redirect")
+        );
 
         std::env::remove_var("SLOT2SYNC_DROPBOX_CLIENT_ID");
-        std::env::remove_var("SLOT2SYNC_DROPBOX_TOKEN_PROXY_URL");
+        std::env::remove_var("SLOT2SYNC_DROPBOX_MOBILE_REDIRECT");
     }
 
     #[test]
@@ -817,8 +812,58 @@ mod tests {
         assert_eq!(config.scope, MICROSOFT_SCOPE);
         assert!(matches!(config.userinfo, UserinfoStrategy::MicrosoftGraph));
         assert!(config.extra_auth_params.is_empty());
+        assert!(config.client_secret.is_none());
+        // O redirect da Microsoft embute o hash da assinatura do APK, que não
+        // é derivável do client ID: sem a env var, fica `None`.
+        assert!(config.mobile_redirect.is_none());
 
+        std::env::set_var(
+            "SLOT2SYNC_ONEDRIVE_MOBILE_REDIRECT",
+            "msauth://com.slot2sync.app/hash",
+        );
+        let config = OAuthConfig::from_env(ProviderKind::OneDrive).unwrap();
+        assert_eq!(
+            config.mobile_redirect.as_deref(),
+            Some("msauth://com.slot2sync.app/hash")
+        );
+
+        std::env::remove_var("SLOT2SYNC_ONEDRIVE_MOBILE_REDIRECT");
         std::env::remove_var("SLOT2SYNC_ONEDRIVE_CLIENT_ID");
+    }
+
+    #[test]
+    fn google_reverse_redirect_inverte_o_client_id() {
+        assert_eq!(
+            google_reverse_redirect("123456-abcdef.apps.googleusercontent.com"),
+            "com.googleusercontent.apps.123456-abcdef:/oauth2redirect"
+        );
+    }
+
+    /// Client ID sem o sufixo canônico (colado errado no `.env`, por exemplo)
+    /// não vira um redirect malformado com o sufixo no meio: o valor é usado
+    /// como está, e o erro aparece como redirect recusado pelo Google.
+    #[test]
+    fn google_reverse_redirect_tolera_client_id_sem_sufixo() {
+        assert_eq!(
+            google_reverse_redirect("123456-abcdef"),
+            "com.googleusercontent.apps.123456-abcdef:/oauth2redirect"
+        );
+    }
+
+    #[test]
+    fn require_mobile_redirect_falha_quando_nao_configurado() {
+        let config = OAuthConfig {
+            client_id: "x".into(),
+            auth_endpoint: MICROSOFT_AUTH_ENDPOINT.to_string(),
+            token_endpoint: MICROSOFT_TOKEN_ENDPOINT.to_string(),
+            scope: MICROSOFT_SCOPE.to_string(),
+            userinfo: UserinfoStrategy::MicrosoftGraph,
+            client_secret: None,
+            mobile_redirect: None,
+            extra_auth_params: &[],
+        };
+        let err = config.require_mobile_redirect().unwrap_err();
+        assert!(matches!(err, AppError::Auth(msg) if msg.contains("redirect mobile")));
     }
 
     #[test]
@@ -940,22 +985,8 @@ mod tests {
 
         use super::super::*;
 
-        fn proxy_config(proxy_url: &str, proxy_secret: Option<&str>) -> OAuthConfig {
-            OAuthConfig {
-                client_id: "client-teste".into(),
-                auth_endpoint: GOOGLE_AUTH_ENDPOINT.to_string(),
-                token_endpoint: GOOGLE_TOKEN_ENDPOINT.to_string(),
-                scope: GOOGLE_SCOPE.to_string(),
-                userinfo: UserinfoStrategy::GoogleOidc,
-                token_proxy_url: Some(proxy_url.to_string()),
-                proxy_secret: proxy_secret.map(str::to_string),
-                client_secret: None,
-                extra_auth_params: &[],
-            }
-        }
-
-        /// Sem `token_proxy_url`: bate direto no `token_endpoint` do provedor,
-        /// como Dropbox/OneDrive fazem em produção (PKCE puro, sem Worker).
+        /// Config mínima apontando para o mock: todo fluxo bate direto no
+        /// `token_endpoint` do provedor, sem intermediário.
         fn direct_config(token_endpoint: &str, client_secret: Option<&str>) -> OAuthConfig {
             OAuthConfig {
                 client_id: "client-teste".into(),
@@ -963,15 +994,14 @@ mod tests {
                 token_endpoint: token_endpoint.to_string(),
                 scope: DROPBOX_SCOPE.to_string(),
                 userinfo: UserinfoStrategy::DropboxAccount,
-                token_proxy_url: None,
-                proxy_secret: None,
                 client_secret: client_secret.map(str::to_string),
+                mobile_redirect: None,
                 extra_auth_params: &[],
             }
         }
 
         #[tokio::test]
-        async fn exchange_code_direto_sem_proxy_retorna_tokens() {
+        async fn exchange_code_retorna_tokens() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/oauth2/token"))
@@ -1004,7 +1034,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn exchange_code_direto_inclui_client_secret_quando_configurado() {
+        async fn exchange_code_inclui_client_secret_quando_configurado() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/oauth2/token"))
@@ -1033,7 +1063,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn exchange_code_direto_propaga_erro_http() {
+        async fn exchange_code_propaga_erro_http() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/oauth2/token"))
@@ -1059,76 +1089,13 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn exchange_code_via_proxy_retorna_tokens() {
+        async fn refresh_access_token_retorna_tokens() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
-                .and(path("/token"))
-                .and(body_string_contains("\"code\":\"auth-code\""))
-                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "access_token": "tok-abc",
-                    "expires_in": 3600,
-                    "refresh_token": "refresh-abc",
-                })))
-                .mount(&server)
-                .await;
-
-            let config = proxy_config(&server.uri(), None);
-            let http = reqwest::Client::new();
-            let tokens = exchange_code(&http, &config, "auth-code", "verifier", "http://redirect")
-                .await
-                .unwrap();
-
-            assert_eq!(tokens.access_token, "tok-abc");
-            assert_eq!(tokens.expires_in, 3600);
-            assert_eq!(tokens.refresh_token.as_deref(), Some("refresh-abc"));
-        }
-
-        #[tokio::test]
-        async fn exchange_code_via_proxy_envia_header_de_secret() {
-            let server = MockServer::start().await;
-            Mock::given(method("POST"))
-                .and(path("/token"))
-                .and(header("X-Proxy-Secret", "s3gredo"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "access_token": "tok-abc",
-                    "expires_in": 3600,
-                })))
-                .mount(&server)
-                .await;
-
-            let config = proxy_config(&server.uri(), Some("s3gredo"));
-            let http = reqwest::Client::new();
-            exchange_code(&http, &config, "auth-code", "verifier", "http://redirect")
-                .await
-                .unwrap();
-        }
-
-        #[tokio::test]
-        async fn exchange_code_via_proxy_propaga_erro_http() {
-            let server = MockServer::start().await;
-            Mock::given(method("POST"))
-                .and(path("/token"))
-                .respond_with(ResponseTemplate::new(400).set_body_string("code inválido"))
-                .mount(&server)
-                .await;
-
-            let config = proxy_config(&server.uri(), None);
-            let http = reqwest::Client::new();
-            let err = exchange_code(&http, &config, "auth-code", "verifier", "http://redirect")
-                .await
-                .unwrap_err();
-
-            assert!(
-                matches!(err, AppError::Auth(msg) if msg.contains("400") && msg.contains("code inválido"))
-            );
-        }
-
-        #[tokio::test]
-        async fn refresh_access_token_via_proxy_retorna_tokens() {
-            let server = MockServer::start().await;
-            Mock::given(method("POST"))
-                .and(path("/refresh"))
-                .and(body_string_contains("\"refresh_token\":\"refresh-xyz\""))
+                .and(path("/oauth2/token"))
+                .and(body_string_contains("grant_type=refresh_token"))
+                .and(body_string_contains("refresh_token=refresh-xyz"))
+                .and(body_string_contains("client_id=client-teste"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                     "access_token": "tok-novo",
                     "expires_in": 1800,
@@ -1136,7 +1103,7 @@ mod tests {
                 .mount(&server)
                 .await;
 
-            let config = proxy_config(&server.uri(), None);
+            let config = direct_config(&format!("{}/oauth2/token", server.uri()), None);
             let http = reqwest::Client::new();
             let tokens = refresh_access_token(&http, &config, "refresh-xyz")
                 .await
@@ -1148,15 +1115,38 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn refresh_access_token_via_proxy_propaga_erro_http() {
+        async fn refresh_access_token_inclui_client_secret_quando_configurado() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
-                .and(path("/refresh"))
+                .and(path("/oauth2/token"))
+                .and(body_string_contains("client_secret=segredo-desktop"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "access_token": "tok-novo",
+                    "expires_in": 1800,
+                })))
+                .mount(&server)
+                .await;
+
+            let config = direct_config(
+                &format!("{}/oauth2/token", server.uri()),
+                Some("segredo-desktop"),
+            );
+            let http = reqwest::Client::new();
+            refresh_access_token(&http, &config, "refresh-xyz")
+                .await
+                .unwrap();
+        }
+
+        #[tokio::test]
+        async fn refresh_access_token_propaga_erro_http() {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth2/token"))
                 .respond_with(ResponseTemplate::new(401))
                 .mount(&server)
                 .await;
 
-            let config = proxy_config(&server.uri(), None);
+            let config = direct_config(&format!("{}/oauth2/token", server.uri()), None);
             let http = reqwest::Client::new();
             let err = refresh_access_token(&http, &config, "refresh-xyz")
                 .await
@@ -1166,7 +1156,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn post_token_at_retorna_tokens_no_fluxo_direto() {
+        async fn post_token_at_retorna_tokens() {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/token-direto"))
@@ -1201,29 +1191,6 @@ mod tests {
             assert!(
                 matches!(err, AppError::Auth(msg) if msg.contains("500") && msg.contains("boom"))
             );
-        }
-
-        #[tokio::test]
-        async fn refresh_access_token_direto_sem_proxy_retorna_tokens() {
-            let server = MockServer::start().await;
-            Mock::given(method("POST"))
-                .and(path("/oauth2/token"))
-                .and(body_string_contains("grant_type=refresh_token"))
-                .and(body_string_contains("refresh_token=refresh-xyz"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                    "access_token": "tok-refresh-direto",
-                    "expires_in": 3600,
-                })))
-                .mount(&server)
-                .await;
-
-            let config = direct_config(&format!("{}/oauth2/token", server.uri()), None);
-            let http = reqwest::Client::new();
-            let tokens = refresh_access_token(&http, &config, "refresh-xyz")
-                .await
-                .unwrap();
-
-            assert_eq!(tokens.access_token, "tok-refresh-direto");
         }
 
         #[tokio::test]

@@ -32,7 +32,7 @@
       "windows": { "installMode": "passive" }
     },
     "deep-link": {
-      "mobile": [{ "scheme": ["com.slot2sync.app"], "path_prefix": ["/oauth2redirect"] }]
+      "mobile": [{ "scheme": ["msauth"], "host": "com.slot2sync.app" }]
     }
   },
   "bundle": {
