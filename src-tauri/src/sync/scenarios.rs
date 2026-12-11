@@ -1163,6 +1163,153 @@ async fn download_em_filesystem_preciso_nao_registra_override() {
     );
 }
 
+/// Mirrors Android SAF, which cannot set `lastModified`: every write lands with
+/// the current time, whatever mtime the engine asked for.
+struct MtimeIgnoringStorage {
+    inner: DesktopStorage,
+}
+
+#[async_trait::async_trait]
+impl crate::sync::LocalStorage for MtimeIgnoringStorage {
+    async fn scan(
+        &self,
+        root: &std::path::Path,
+        bases: &[PathBuf],
+    ) -> crate::error::AppResult<Vec<crate::sync::diff::LocalFile>> {
+        self.inner.scan(root, bases).await
+    }
+
+    fn join(&self, base: &FileLoc, rel_path: &str) -> FileLoc {
+        self.inner.join(base, rel_path)
+    }
+
+    fn root_loc(&self, root: &std::path::Path) -> FileLoc {
+        self.inner.root_loc(root)
+    }
+
+    fn loc_to_stored(&self, loc: &FileLoc) -> String {
+        self.inner.loc_to_stored(loc)
+    }
+
+    fn loc_from_stored(&self, stored: &str) -> FileLoc {
+        self.inner.loc_from_stored(stored)
+    }
+
+    async fn exists(&self, loc: &FileLoc) -> bool {
+        self.inner.exists(loc).await
+    }
+
+    async fn mtime_ms(&self, loc: &FileLoc) -> crate::error::AppResult<i64> {
+        self.inner.mtime_ms(loc).await
+    }
+
+    async fn read(&self, loc: &FileLoc) -> crate::error::AppResult<Vec<u8>> {
+        self.inner.read(loc).await
+    }
+
+    async fn write_atomic(
+        &self,
+        dest: &FileLoc,
+        bytes: &[u8],
+        _mtime_ms: Option<i64>,
+    ) -> crate::error::AppResult<()> {
+        self.inner.write_atomic(dest, bytes, None).await
+    }
+
+    async fn copy_to(&self, src: &FileLoc, dest: &FileLoc) -> crate::error::AppResult<()> {
+        self.inner.copy_to(src, dest).await
+    }
+
+    async fn is_valid_root(&self, loc: &FileLoc) -> bool {
+        self.inner.is_valid_root(loc).await
+    }
+
+    async fn subdir_exists(&self, root: &FileLoc, rel: &str) -> bool {
+        self.inner.subdir_exists(root, rel).await
+    }
+
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        self.inner.resolve_base(loc).await
+    }
+}
+
+async fn mtime_ignoring_harness() -> Harness {
+    Harness::with_storage(Arc::new(MtimeIgnoringStorage {
+        inner: DesktopStorage,
+    }))
+    .await
+}
+
+#[tokio::test]
+async fn download_on_mtime_ignoring_storage_is_not_seen_as_local_change() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 0);
+    assert_eq!(second.downloaded, 0);
+    assert!(!h.has_conflict().await);
+}
+
+#[tokio::test]
+async fn download_on_mtime_ignoring_storage_holds_without_hash_anchor() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    // Hashless manifest rows skip the diff's hash pre-filter, isolating the
+    // mtime override as the only thing preventing a re-upload.
+    h.db.with(|conn| {
+        conn.execute("UPDATE sync_manifest SET file_hash = NULL", [])
+            .map(|_| ())
+            .map_err(Into::into)
+    })
+    .await
+    .unwrap();
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 0);
+    assert_eq!(second.downloaded, 0);
+}
+
+#[tokio::test]
+async fn remote_update_after_download_on_mtime_ignoring_storage_is_no_conflict() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    h.drive.overwrite_as_device(
+        EMU,
+        SyncCategory::Saves,
+        "save.bin",
+        b"newer-remote",
+        T + S10,
+        "other-device",
+    );
+
+    let second = h.sync().await;
+
+    assert_eq!(second.downloaded, 1);
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.read_local("save.bin"), b"newer-remote");
+}
+
+#[tokio::test]
+async fn local_edit_after_download_on_mtime_ignoring_storage_uploads() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    let edited_at = chrono::Utc::now().timestamp_millis() + S10;
+    h.write_local("save.bin", b"edited-on-phone", edited_at);
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 1);
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"edited-on-phone");
+}
+
 /// Desligamento sinalizado antes do sync: nenhum emulador chega a ser
 /// escaneado e nada é transferido. Sair do app não deixa trabalho pela metade.
 #[tokio::test]
