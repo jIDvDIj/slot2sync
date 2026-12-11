@@ -8,8 +8,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::Serialize;
-#[cfg(mobile)]
-use tauri::Listener;
 #[cfg(all(test, desktop, not(windows)))]
 use tauri::Manager;
 use tauri::{AppHandle, State};
@@ -202,7 +200,10 @@ async fn connect_oauth_desktop(
 /// redirect caso o app já esteja rodando em background.
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn connect_google_drive(state: State<'_, AppState>) -> AppResult<AuthStatus> {
+pub async fn connect_google_drive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<AuthStatus> {
     connect_oauth_mobile(ProviderKind::GoogleDrive, app, state).await
 }
 
@@ -227,36 +228,35 @@ async fn connect_oauth_mobile(
     use std::sync::Mutex;
     use tokio::sync::oneshot;
 
+    use crate::auth::deep_link;
+
     let auth = Arc::new(AuthManager::new_for(
         kind,
         state.http.clone(),
         state.secrets.clone(),
     ));
 
-    let (tx, rx) = oneshot::channel::<String>();
-    let tx = Arc::new(Mutex::new(Some(tx)));
+    // Cada provedor volta por um custom scheme próprio (ver `OAuthConfig`), e
+    // o evento de deep link é global: sem esse filtro, um redirect de outro
+    // provedor completaria o fluxo errado.
+    let expected_redirect = auth.mobile_redirect()?.to_string();
 
-    // O payload do evento `deep-link://new-url` é um array JSON de URLs.
-    let listener_id = {
-        let tx = tx.clone();
-        app.once("deep-link://new-url", move |event| {
-            let urls: Vec<String> = serde_json::from_str(event.payload()).unwrap_or_default();
-            if let Some(url) = urls
-                .into_iter()
-                .find(|u| u.starts_with("com.slot2sync.app:/oauth2redirect"))
-            {
-                if let Some(sender) = tx.lock().unwrap().take() {
-                    let _ = sender.send(url);
+    let (tx, rx) = oneshot::channel::<String>();
+    let tx = Mutex::new(Some(tx));
+    let listener =
+        deep_link::listen_until_dropped(&app, deep_link::DEEP_LINK_EVENT, move |event| {
+            match deep_link::matching_redirect(event.payload(), &expected_redirect) {
+                Some(url) => {
+                    if let Some(sender) = tx.lock().unwrap().take() {
+                        let _ = sender.send(url);
+                    }
                 }
+                None => tracing::debug!("ignoring a deep link that is not this login's redirect"),
             }
-        })
-    };
+        });
 
     let result = auth.connect_mobile(&app, rx).await;
-    if result.is_err() {
-        app.unlisten(listener_id);
-        return result;
-    }
+    drop(listener);
     let status = result?;
     let remote = build_oauth_remote(kind, state.http.clone(), auth.clone(), state.db.clone());
     activate_provider(&state, kind, Some(auth), remote).await?;
@@ -269,6 +269,7 @@ async fn connect_oauth_mobile(
 /// Conecta a uma pasta local ou de rede como provedor de storage — sem
 /// OAuth: só valida que o caminho existe e é gravável. Cria a pasta se ainda
 /// não existir (comportamento útil para um caminho de rede recém-mapeado).
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn connect_local_folder(
     state: State<'_, AppState>,
@@ -277,6 +278,7 @@ pub async fn connect_local_folder(
     connect_local_folder_impl(&state, path).await
 }
 
+#[cfg(desktop)]
 async fn connect_local_folder_impl(
     state: &State<'_, AppState>,
     path: String,
@@ -323,7 +325,8 @@ async fn get_auth_status_impl(state: &State<'_, AppState>) -> AppResult<AuthStat
         None => Ok(AuthStatus::disconnected()),
         Some(ProviderKind::LocalFolder) => {
             let path = state.db.with(settings::folder_provider_path).await?;
-            let connected = path.as_deref().is_some_and(|p| PathBuf::from(p).is_dir());
+            let connected =
+                cfg!(desktop) && path.as_deref().is_some_and(|p| PathBuf::from(p).is_dir());
             Ok(AuthStatus {
                 connected,
                 email: None,
@@ -745,7 +748,12 @@ async fn emulator_summary(
             .await
             .unwrap_or_default();
 
-        for file in storage.scan(&target.root, bases).await? {
+        // Same canonical keys as the engine, or the anchors below never match.
+        let (files, _) = crate::sync::layout::map_scan(
+            &target.layout_for(*category),
+            storage.scan(&target.root, bases).await?,
+        );
+        for file in files {
             if exclude
                 .as_ref()
                 .is_some_and(|set| set.is_match(&file.rel_path))
@@ -912,6 +920,7 @@ pub async fn sync_now(state: State<'_, AppState>) -> AppResult<SyncSummary> {
 /// (apenas em desktop; em mobile permanece `false`).
 #[tauri::command]
 pub async fn get_settings(app: AppHandle, state: State<'_, AppState>) -> AppResult<Settings> {
+    #[cfg_attr(mobile, allow(unused_mut))]
     let mut settings = state.db.with(settings::load).await?;
     #[cfg(desktop)]
     {
@@ -954,12 +963,6 @@ fn autostart_enabled(app: &AppHandle) -> AppResult<bool> {
     app.autolaunch()
         .is_enabled()
         .map_err(|e| AppError::Other(format!("autostart indisponível: {e}")))
-}
-
-/// No mobile o conceito não existe — sempre `false`.
-#[cfg(mobile)]
-fn autostart_enabled(_app: &AppHandle) -> AppResult<bool> {
-    Ok(false)
 }
 
 /// Gera um `.zip` de diagnóstico na pasta de Downloads do usuário

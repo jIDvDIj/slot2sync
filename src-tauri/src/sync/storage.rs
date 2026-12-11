@@ -158,6 +158,12 @@ pub trait LocalStorage: Send + Sync {
         None
     }
 
+    /// Download base with a symlinked last component replaced by its target;
+    /// any other locator is returned unchanged.
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        loc.clone()
+    }
+
     /// Remove arquivos temporários de download (ver `diff::tmp_name`) órfãos há mais
     /// de 24h nas pastas-base — restos de um download interrompido por uma
     /// queda entre a escrita e o rename atômico. Chamado uma vez por
@@ -257,8 +263,14 @@ impl LocalStorage for DesktopStorage {
             .expect("DesktopStorage usa locador de filesystem")
             .to_path_buf();
         // `rel_path` usa sempre `/`; reconstrói com o separador nativo.
+        // Only plain names are pushed, so the result never leaves `base`.
         for part in rel_path.split('/') {
-            path.push(part);
+            let mut components = Path::new(part).components();
+            match (components.next(), components.next()) {
+                (Some(std::path::Component::Normal(name)), None) => path.push(name),
+                (None, _) => {}
+                _ => tracing::warn!(segment = part, "ignoring unsupported path segment"),
+            }
         }
         FileLoc::from_path(path)
     }
@@ -388,6 +400,16 @@ impl LocalStorage for DesktopStorage {
             .flatten()
     }
 
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        let Some(path) = loc.as_path().map(Path::to_path_buf) else {
+            return loc.clone();
+        };
+        tokio::task::spawn_blocking(move || diff::resolve_symlinked_base(&path))
+            .await
+            .map(FileLoc::from_path)
+            .unwrap_or_else(|_| loc.clone())
+    }
+
     async fn cleanup_orphaned_temp_files(&self, root: &Path, bases: &[PathBuf]) {
         let (root, bases) = (root.to_path_buf(), bases.to_vec());
         let _ = tokio::task::spawn_blocking(move || {
@@ -458,6 +480,43 @@ fn available_space_for(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn joined_path(rel_path: &str) -> (PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join("slot2sync-join-base");
+        let joined = DesktopStorage.join(&FileLoc::from_path(base.clone()), rel_path);
+        (base, joined.as_path().unwrap().to_path_buf())
+    }
+
+    #[test]
+    fn join_stays_inside_base_for_any_rel_path() {
+        for rel in [
+            "..",
+            "../../x",
+            "a/../b",
+            "a/../../x",
+            "/etc/x",
+            r"C:\x",
+            r"\\?\C:\x",
+            "C:",
+            "./a",
+            "a//b",
+        ] {
+            let (base, joined) = joined_path(rel);
+            assert!(joined.starts_with(&base), "{rel:?} -> {joined:?}");
+            assert!(
+                joined
+                    .components()
+                    .all(|c| !matches!(c, std::path::Component::ParentDir)),
+                "{rel:?} -> {joined:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn join_keeps_normal_segments_and_drops_the_rest() {
+        let (base, joined) = joined_path("a/../b");
+        assert_eq!(joined, base.join("a").join("b"));
+    }
 
     #[test]
     fn join_usa_separador_nativo_e_preserva_subpastas() {

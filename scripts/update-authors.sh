@@ -1,7 +1,6 @@
 #!/usr/bin/env sh
 # Gera o arquivo AUTHORS a partir do git log, ordenado por número de commits.
-# Identidades duplicadas são unificadas via .mailmap; bots e trailers de
-# ferramentas são filtrados.
+# Identidades duplicadas são unificadas via .mailmap; bots são filtrados.
 #
 # Uso: sh scripts/update-authors.sh
 set -eu
@@ -15,7 +14,7 @@ tmp=$(mktemp)
   # …e coautores declarados em trailers Co-authored-by.
   git log --format="%(trailers:key=Co-authored-by,valueonly)" | sed '/^[[:space:]]*$/d'
 } \
-  | grep -viE '\[bot\]|noreply@anthropic\.com|actions@github\.com' \
+  | grep -viE '\[bot\]|actions@github\.com' \
   | sort | uniq -c | sort -rn \
   | sed -E 's/^ *[0-9]+ //' > "$tmp"
 

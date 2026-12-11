@@ -10,6 +10,7 @@ mod dropbox;
 mod emulator;
 mod error;
 mod events;
+#[cfg(desktop)]
 mod folder;
 mod games;
 mod locations;
@@ -17,6 +18,8 @@ mod logs;
 mod onedrive;
 mod platform;
 mod remote;
+#[cfg(mobile)]
+mod secret_cipher;
 mod secrets;
 mod settings_signal;
 mod shutdown;
@@ -73,6 +76,7 @@ pub fn run() {
     {
         builder = builder
             .plugin(sync::mobile_storage::init())
+            .plugin(secret_cipher::init())
             .plugin(tauri_plugin_deep_link::init())
             .plugin(tauri_plugin_opener::init());
     }
@@ -102,17 +106,19 @@ pub fn run() {
             #[cfg(desktop)]
             let secret_store: Arc<dyn secrets::SecretStore> = Arc::new(secrets::KeyringStore);
             #[cfg(mobile)]
-            let secret_store: Arc<dyn secrets::SecretStore> =
-                Arc::new(secrets::SqliteSecretStore(db.clone()));
+            let secret_store: Arc<dyn secrets::SecretStore> = Arc::new(
+                secrets::SqliteSecretStore::new(db.clone(), secret_cipher::cipher(app.handle())?),
+            );
 
             // Garante a identidade estável deste dispositivo (UUID no keyring /
             // SQLite, gerado na primeira execução; consumido na detecção de conflito).
-            match device::get_or_create(&*secret_store) {
-                Ok(id) => tracing::info!(device_id = %id, "device_id resolvido"),
-                Err(err) => tracing::warn!(
-                    error = %err,
-                    "device_id indisponível; seguindo sem identidade estável"
-                ),
+            #[cfg(desktop)]
+            resolve_device_id(&*secret_store);
+            // setup runs on the UI thread, where the blocking Keystore call would deadlock.
+            #[cfg(mobile)]
+            {
+                let secret_store = secret_store.clone();
+                tauri::async_runtime::spawn_blocking(move || resolve_device_id(&*secret_store));
             }
 
             // Constrói o provedor (e o AuthManager, se OAuth) a partir da config
@@ -160,6 +166,7 @@ pub fn run() {
                         Arc::new(onedrive::OneDriveClient::new(http.clone(), auth.clone()));
                     (Some(auth), Some(client))
                 }
+                #[cfg(desktop)]
                 Some(remote::ProviderKind::LocalFolder) => {
                     let path = db
                         .with_conn_blocking(storage::settings::folder_provider_path)
@@ -178,6 +185,9 @@ pub fn run() {
                         None => (None, None),
                     }
                 }
+                // Scoped storage keeps plain folder paths out of reach on mobile.
+                #[cfg(mobile)]
+                Some(remote::ProviderKind::LocalFolder) => (None, None),
                 None => (None, None),
             };
 
@@ -336,6 +346,7 @@ pub fn run() {
             commands::connect_google_drive,
             commands::connect_dropbox,
             commands::connect_onedrive,
+            #[cfg(desktop)]
             commands::connect_local_folder,
             commands::get_auth_status,
             commands::disconnect_provider,
@@ -384,10 +395,10 @@ pub fn run() {
             commands::restore_version,
             commands::pick_emulator_folder,
             commands::detect_emulator_mobile,
-            #[cfg(desktop)]
             commands::set_autostart,
             #[cfg(desktop)]
             commands::open_backup_folder,
+            #[cfg(desktop)]
             commands::export_diagnostics,
             #[cfg(desktop)]
             commands::reveal_backup_path,
@@ -636,4 +647,14 @@ fn install_panic_hook(app: tauri::AppHandle) {
 
         default_hook(info);
     }));
+}
+
+fn resolve_device_id(secrets: &dyn secrets::SecretStore) {
+    match device::get_or_create(secrets) {
+        Ok(id) => tracing::info!(device_id = %id, "device_id resolvido"),
+        Err(err) => tracing::warn!(
+            error = %err,
+            "device_id indisponível; seguindo sem identidade estável"
+        ),
+    }
 }

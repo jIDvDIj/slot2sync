@@ -153,6 +153,7 @@ impl DropboxClient {
         let device = index.get(&entry.path_lower_or(&entry.id)).cloned();
         RemoteFile {
             id: entry.id.clone(),
+            remote_path: rel_path.clone(),
             rel_path,
             modified_ms: entry.client_modified_ms(),
             size_bytes: entry.size.map(|s| s as i64),
