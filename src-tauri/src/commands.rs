@@ -923,14 +923,16 @@ pub async fn sync_now(state: State<'_, AppState>) -> AppResult<SyncSummary> {
 /// (apenas em desktop; em mobile permanece `false`).
 #[tauri::command]
 pub async fn get_settings(app: AppHandle, state: State<'_, AppState>) -> AppResult<Settings> {
-    let settings = state.db.with(settings::load).await?;
+    #[cfg_attr(mobile, allow(unused_mut))]
+    let mut settings = state.db.with(settings::load).await?;
     #[cfg(desktop)]
-    let settings = Settings {
-        autostart: autostart_enabled(&app)?,
-        ..settings
-    };
+    {
+        settings.autostart = autostart_enabled(&app)?;
+    }
     #[cfg(not(desktop))]
-    let _ = &app;
+    {
+        let _ = &app;
+    }
     Ok(settings)
 }
 
