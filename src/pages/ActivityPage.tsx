@@ -25,7 +25,7 @@ export interface ActivityPageProps {
   conflicts: Conflict[];
   pendingOps: PendingOp[];
   onPendingChanged: () => void;
-  onOpenEmulator: (name: string) => void;
+  onOpenConflicts: (emulator: string) => void;
   onSyncNow: () => Promise<void>;
 }
 
@@ -38,7 +38,7 @@ export function ActivityPage({
   conflicts,
   pendingOps,
   onPendingChanged,
-  onOpenEmulator,
+  onOpenConflicts,
   onSyncNow,
 }: ActivityPageProps) {
   const { t } = useTranslation();
@@ -115,7 +115,7 @@ export function ActivityPage({
                   <StatusLabel tone="danger" icon="warning">
                     {t("status.conflict")}
                   </StatusLabel>
-                  <Button onClick={() => onOpenEmulator(emulator)}>
+                  <Button onClick={() => onOpenConflicts(emulator)}>
                     {t("activity.attention.resolve")}
                   </Button>
                 </>

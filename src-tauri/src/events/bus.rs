@@ -48,6 +48,7 @@ pub enum AppEvent {
     SyncCancelled(SyncSummary),
     SyncError(SyncError),
     SyncConflict(Box<Conflict>),
+    ConflictResolveProgress(crate::sync::ConflictResolveProgress),
     SyncStateChanged(SyncStateChanged),
     AuthStatus(Box<crate::auth::AuthStatus>),
     EmulatorStatus {

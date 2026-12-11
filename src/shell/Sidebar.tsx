@@ -87,6 +87,24 @@ export function Sidebar({
               }
             />
           </li>
+          <li>
+            <SidebarItem
+              icon="warning"
+              label={t("nav.conflicts")}
+              current={route.name === "conflicts"}
+              onClick={() => onNavigate({ name: "conflicts", emulator: null })}
+              trailing={
+                conflicts.length > 0 ? (
+                  <span
+                    className="sidebar-count tabular"
+                    aria-label={t("conflictsPage.subtitle", { count: conflicts.length })}
+                  >
+                    {conflicts.length}
+                  </span>
+                ) : null
+              }
+            />
+          </li>
         </ul>
 
         <div className="sidebar-section-header">
