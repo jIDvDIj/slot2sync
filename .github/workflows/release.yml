@@ -425,3 +425,23 @@ jobs:
             src-tauri/target/**/release/bundle/**/*.AppImage
             src-tauri/target/**/release/bundle/**/*.msi
             src-tauri/target/**/release/bundle/**/*.exe
+
+  # One SHA256SUMS for every installer, for users who do not verify attestations.
+  checksums:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          mkdir assets
+          gh release download "$TAG" --dir assets
+          cd assets
+          rm -f SHA256SUMS latest.json ./*.sig
+          sha256sum -- * > ../SHA256SUMS
+          gh release upload "$TAG" ../SHA256SUMS --clobber
