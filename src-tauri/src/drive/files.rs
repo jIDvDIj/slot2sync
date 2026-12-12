@@ -74,6 +74,7 @@ impl DriveFile {
     pub(crate) fn to_remote(&self, rel_path: String) -> RemoteFile {
         RemoteFile {
             id: self.id.clone(),
+            remote_path: rel_path.clone(),
             rel_path,
             modified_ms: self.modified_ms(),
             size_bytes: self.size.as_deref().and_then(|s| s.parse().ok()),

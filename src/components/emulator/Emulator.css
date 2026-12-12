@@ -22,25 +22,6 @@
   gap: var(--space-3);
 }
 
-.conflict-card-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.conflict-path {
-  flex: 1 1 12rem;
-  font-weight: var(--weight-medium);
-}
-
-.conflict-sides {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-  gap: var(--space-3);
-}
-
 .conflict-side {
   display: grid;
   align-content: start;
@@ -70,18 +51,6 @@
   font-size: var(--text-callout);
   color: var(--color-label-secondary);
   font-variant-numeric: tabular-nums;
-}
-
-.conflict-side .button {
-  justify-self: start;
-  margin-top: var(--space-2);
-}
-
-.conflict-card-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 /* Progress */

@@ -10,6 +10,9 @@
 
 #![allow(dead_code)]
 
+#[cfg(any(mobile, test))]
+pub(crate) mod deep_link;
+mod google_scheme;
 mod oauth;
 mod token_store;
 
@@ -28,7 +31,7 @@ use crate::error::{AppError, AppResult};
 use crate::remote::ProviderKind;
 use crate::secrets::SecretStore;
 use oauth::OAuthConfig;
-use token_store::{StoredAuth, TokenStore};
+pub(crate) use token_store::{StoredAuth, TokenStore};
 
 /// Obtenção de tokens + email via o fluxo interativo completo (navegador +
 /// rede real). Isolado atrás de um trait para que `connect()` seja testável
@@ -146,6 +149,14 @@ impl AuthManager {
                 "credenciais OAuth não configuradas para este provedor (veja o README)".into(),
             )
         })
+    }
+
+    /// Redirect mobile deste provedor, para o comando Tauri filtrar o deep
+    /// link que chega — o `deep-link://new-url` é global, e com três
+    /// provedores em schemes diferentes o listener precisa saber qual é o seu.
+    #[cfg(mobile)]
+    pub fn mobile_redirect(&self) -> AppResult<&str> {
+        self.config()?.require_mobile_redirect()
     }
 
     /// Fluxo interativo completo: navegador → consentimento → tokens.
@@ -354,7 +365,7 @@ mod tests {
 
     /// Constrói um `AuthManager` com uma `OAuthConfig` explícita (em vez da
     /// lida de env por `new`), para exercitar os fluxos de refresh contra um
-    /// `wiremock::MockServer` local via `token_proxy_url`. O `authorize_flow`
+    /// `wiremock::MockServer` local via `token_endpoint`. O `authorize_flow`
     /// nunca é chamado por esses testes — usa um dublê que sempre falha, para
     /// que qualquer chamada acidental a `connect()` não bata na rede real.
     fn manager_with_config(secrets: &Arc<MemSecrets>, config: Option<OAuthConfig>) -> AuthManager {
@@ -381,16 +392,18 @@ mod tests {
         }
     }
 
-    fn proxy_config(proxy_url: &str) -> OAuthConfig {
+    /// Config apontando o token endpoint para `{base_url}/refresh` — o path
+    /// que os mocks abaixo registram. Um `base_url` inalcançável
+    /// (`http://127.0.0.1:1`) serve aos testes que não devem chegar à rede.
+    fn mock_config(base_url: &str) -> OAuthConfig {
         OAuthConfig {
             client_id: "client-de-teste".into(),
             auth_endpoint: "https://example.invalid/auth".into(),
-            token_endpoint: "https://example.invalid/token".into(),
+            token_endpoint: format!("{base_url}/refresh"),
             scope: "scope-de-teste".into(),
             userinfo: super::oauth::UserinfoStrategy::GoogleOidc,
-            token_proxy_url: Some(proxy_url.into()),
-            proxy_secret: None,
             client_secret: None,
+            mobile_redirect: None,
             extra_auth_params: &[],
         }
     }
@@ -489,14 +502,14 @@ mod tests {
     #[tokio::test]
     async fn access_token_sem_refresh_token_salvo_retorna_erro() {
         let secrets = Arc::new(MemSecrets::default());
-        let m = manager_with_config(&secrets, Some(proxy_config("http://127.0.0.1:1")));
+        let m = manager_with_config(&secrets, Some(mock_config("http://127.0.0.1:1")));
 
         let err = m.access_token().await.unwrap_err();
         assert!(matches!(err, AppError::Auth(_)));
     }
 
     #[tokio::test]
-    async fn access_token_renova_via_proxy_quando_cache_vazio() {
+    async fn access_token_renova_quando_cache_vazio() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/refresh"))
@@ -518,7 +531,7 @@ mod tests {
         )
         .unwrap();
 
-        let m = manager_with_config(&secrets, Some(proxy_config(&server.uri())));
+        let m = manager_with_config(&secrets, Some(mock_config(&server.uri())));
 
         let token = m.access_token().await.unwrap();
         assert_eq!(token, "novo-token");
@@ -529,7 +542,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn access_token_propaga_erro_quando_proxy_falha() {
+    async fn access_token_propaga_erro_quando_token_endpoint_falha() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/refresh"))
@@ -548,7 +561,7 @@ mod tests {
         )
         .unwrap();
 
-        let m = manager_with_config(&secrets, Some(proxy_config(&server.uri())));
+        let m = manager_with_config(&secrets, Some(mock_config(&server.uri())));
 
         let err = m.access_token().await.unwrap_err();
         assert!(matches!(err, AppError::Auth(_)));
@@ -577,7 +590,7 @@ mod tests {
         )
         .unwrap();
 
-        let m = manager_with_config(&secrets, Some(proxy_config(&server.uri())));
+        let m = manager_with_config(&secrets, Some(mock_config(&server.uri())));
         // Cache válido só por mais 10s: dentro da margem de 60s, deve renovar.
         *m.cached.write().await = Some(CachedToken {
             access_token: "quase-vencido".into(),
@@ -602,7 +615,7 @@ mod tests {
             .await;
 
         let secrets = Arc::new(MemSecrets::default());
-        let m = manager_with_config(&secrets, Some(proxy_config(&server.uri())));
+        let m = manager_with_config(&secrets, Some(mock_config(&server.uri())));
         *m.cached.write().await = Some(CachedToken {
             access_token: "cache-valido".into(),
             expires_at: Instant::now() + Duration::from_secs(3600),
@@ -678,7 +691,7 @@ mod tests {
             },
             Some("dev@slot2sync".into()),
         )));
-        let m = manager_with_flow(&secrets, Some(proxy_config("http://127.0.0.1:1")), flow);
+        let m = manager_with_flow(&secrets, Some(mock_config("http://127.0.0.1:1")), flow);
 
         let status = m.connect().await.unwrap();
 
@@ -701,7 +714,7 @@ mod tests {
     async fn connect_propaga_erro_do_fluxo_de_autorizacao() {
         let secrets = Arc::new(MemSecrets::default());
         let flow = FakeAuthorizeFlow(Err(AppError::Auth("autorização negada".into())));
-        let m = manager_with_flow(&secrets, Some(proxy_config("http://127.0.0.1:1")), flow);
+        let m = manager_with_flow(&secrets, Some(mock_config("http://127.0.0.1:1")), flow);
 
         let err = m.connect().await.unwrap_err();
         assert!(matches!(err, AppError::Auth(msg) if msg.contains("negada")));
@@ -718,7 +731,7 @@ mod tests {
             },
             None,
         )));
-        let m = manager_with_flow(&secrets, Some(proxy_config("http://127.0.0.1:1")), flow);
+        let m = manager_with_flow(&secrets, Some(mock_config("http://127.0.0.1:1")), flow);
 
         let err = m.connect().await.unwrap_err();
         assert!(matches!(err, AppError::Auth(msg) if msg.contains("refresh token")));

@@ -370,6 +370,7 @@ pub fn folder_provider_path(conn: &Connection) -> AppResult<Option<String>> {
     get(conn, SETTING_FOLDER_PROVIDER_PATH)
 }
 
+#[cfg(desktop)]
 pub fn set_folder_provider_path(conn: &Connection, path: &str) -> AppResult<()> {
     set(conn, SETTING_FOLDER_PROVIDER_PATH, path)
 }

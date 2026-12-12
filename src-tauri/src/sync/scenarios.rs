@@ -8,9 +8,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::engine::ConflictResolution;
+use super::engine::{ConflictChoice, ConflictChoiceResult, ConflictResolution, ResolveOutcome};
 use super::{
-    DesktopStorage, LastSyncStore, SyncCategory, SyncDirection, SyncEngine, SyncState, SyncSummary,
+    DesktopStorage, LastSyncStore, Layout, SyncCategory, SyncDirection, SyncEngine, SyncState,
+    SyncSummary, SyncTarget,
 };
 use crate::constants::{DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE};
 use crate::drive::mock::MockDrive;
@@ -148,6 +149,41 @@ impl Harness {
 
     async fn sync_dir(&self, direction: SyncDirection) -> SyncSummary {
         self.engine.sync_all(direction, "teste").await.unwrap()
+    }
+
+    async fn sync_with_layout(&self, template: &str) -> SyncSummary {
+        self.sync_target(self.layout_target(template).await).await
+    }
+
+    /// Profiles carry no layouts until detection exists, so layout scenarios
+    /// build the target themselves and drive `sync_target` directly.
+    async fn layout_target(&self, template: &str) -> SyncTarget {
+        let profile = self
+            .db
+            .with(emulators::list)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|p| p.name == EMU)
+            .unwrap();
+        let mut target = SyncTarget::from_profile(&profile);
+        target.layouts = vec![(SyncCategory::Saves, Layout::parse(template).unwrap())];
+        target
+    }
+
+    async fn sync_target(&self, target: SyncTarget) -> SyncSummary {
+        self.engine
+            .sync_target(
+                &target,
+                SyncDirection::Bidirectional,
+                "test",
+                None,
+                Some(&self.device_id),
+                NotificationLevel::None,
+                5,
+            )
+            .await
+            .unwrap()
     }
 
     async fn pending_ops(&self) -> i64 {
@@ -571,6 +607,31 @@ async fn falha_de_download_vira_pendencia_e_proximo_sync_recupera() {
     assert_eq!(recovered.downloaded, 1);
     assert_eq!(h.read_local("save.bin"), b"drive-v1");
     assert_eq!(h.pending_ops().await, 0, "sucesso limpa a pendência");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn download_lands_in_real_dir_when_saves_base_is_a_symlink() {
+    let h = Harness::new().await;
+    let real = h._tmp.path().join("flatpak-saves");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::remove_dir(&h.saves_dir).unwrap();
+    std::os::unix::fs::symlink(&real, &h.saves_dir).unwrap();
+    h.write_local("top.srm", b"local-old", T);
+    h.seed_remote("top.srm", b"drive-new", T + S10, None);
+    h.seed_remote("new.srm", b"drive-only", T, None);
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.failed, 0);
+    assert_eq!(summary.downloaded, 2);
+    assert_eq!(h.pending_ops().await, 0);
+    assert_eq!(std::fs::read(real.join("top.srm")).unwrap(), b"drive-new");
+    assert_eq!(std::fs::read(real.join("new.srm")).unwrap(), b"drive-only");
+    assert!(std::fs::symlink_metadata(&h.saves_dir)
+        .unwrap()
+        .file_type()
+        .is_symlink());
 }
 
 /// Download comum (arquivo já sincronizado, Drive mudou) arquiva a versão
@@ -1022,6 +1083,10 @@ impl crate::sync::LocalStorage for RoundingStorage {
     async fn subdir_exists(&self, root: &FileLoc, rel: &str) -> bool {
         self.inner.subdir_exists(root, rel).await
     }
+
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        self.inner.resolve_base(loc).await
+    }
 }
 
 /// Num filesystem que arredonda, o download registra o override sozinho: o
@@ -1096,6 +1161,190 @@ async fn download_em_filesystem_preciso_nao_registra_override() {
         overrides.is_empty(),
         "sem divergência de mtime, não há override a registrar"
     );
+}
+
+/// Mirrors Android SAF, which cannot set `lastModified`: every write lands with
+/// the current time, whatever mtime the engine asked for.
+struct MtimeIgnoringStorage {
+    inner: DesktopStorage,
+}
+
+#[async_trait::async_trait]
+impl crate::sync::LocalStorage for MtimeIgnoringStorage {
+    async fn scan(
+        &self,
+        root: &std::path::Path,
+        bases: &[PathBuf],
+    ) -> crate::error::AppResult<Vec<crate::sync::diff::LocalFile>> {
+        self.inner.scan(root, bases).await
+    }
+
+    fn join(&self, base: &FileLoc, rel_path: &str) -> FileLoc {
+        self.inner.join(base, rel_path)
+    }
+
+    fn root_loc(&self, root: &std::path::Path) -> FileLoc {
+        self.inner.root_loc(root)
+    }
+
+    fn loc_to_stored(&self, loc: &FileLoc) -> String {
+        self.inner.loc_to_stored(loc)
+    }
+
+    fn loc_from_stored(&self, stored: &str) -> FileLoc {
+        self.inner.loc_from_stored(stored)
+    }
+
+    async fn exists(&self, loc: &FileLoc) -> bool {
+        self.inner.exists(loc).await
+    }
+
+    async fn mtime_ms(&self, loc: &FileLoc) -> crate::error::AppResult<i64> {
+        self.inner.mtime_ms(loc).await
+    }
+
+    async fn read(&self, loc: &FileLoc) -> crate::error::AppResult<Vec<u8>> {
+        self.inner.read(loc).await
+    }
+
+    async fn write_atomic(
+        &self,
+        dest: &FileLoc,
+        bytes: &[u8],
+        _mtime_ms: Option<i64>,
+    ) -> crate::error::AppResult<()> {
+        self.inner.write_atomic(dest, bytes, None).await
+    }
+
+    async fn copy_to(&self, src: &FileLoc, dest: &FileLoc) -> crate::error::AppResult<()> {
+        self.inner.copy_to(src, dest).await
+    }
+
+    async fn is_valid_root(&self, loc: &FileLoc) -> bool {
+        self.inner.is_valid_root(loc).await
+    }
+
+    async fn subdir_exists(&self, root: &FileLoc, rel: &str) -> bool {
+        self.inner.subdir_exists(root, rel).await
+    }
+
+    async fn resolve_base(&self, loc: &FileLoc) -> FileLoc {
+        self.inner.resolve_base(loc).await
+    }
+}
+
+async fn mtime_ignoring_harness() -> Harness {
+    Harness::with_storage(Arc::new(MtimeIgnoringStorage {
+        inner: DesktopStorage,
+    }))
+    .await
+}
+
+#[tokio::test]
+async fn download_on_mtime_ignoring_storage_is_not_seen_as_local_change() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 0);
+    assert_eq!(second.downloaded, 0);
+    assert!(!h.has_conflict().await);
+}
+
+#[tokio::test]
+async fn download_on_mtime_ignoring_storage_holds_without_hash_anchor() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    // Hashless manifest rows skip the diff's hash pre-filter, isolating the
+    // mtime override as the only thing preventing a re-upload.
+    h.db.with(|conn| {
+        conn.execute("UPDATE sync_manifest SET file_hash = NULL", [])
+            .map(|_| ())
+            .map_err(Into::into)
+    })
+    .await
+    .unwrap();
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 0);
+    assert_eq!(second.downloaded, 0);
+}
+
+#[tokio::test]
+async fn remote_update_after_download_on_mtime_ignoring_storage_is_no_conflict() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    h.drive.overwrite_as_device(
+        EMU,
+        SyncCategory::Saves,
+        "save.bin",
+        b"newer-remote",
+        T + S10,
+        "other-device",
+    );
+
+    let second = h.sync().await;
+
+    assert_eq!(second.downloaded, 1);
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.read_local("save.bin"), b"newer-remote");
+}
+
+#[tokio::test]
+async fn local_edit_after_download_on_mtime_ignoring_storage_uploads() {
+    let h = mtime_ignoring_harness().await;
+    h.seed_remote("save.bin", b"content", T, None);
+    h.sync().await;
+    let edited_at = chrono::Utc::now().timestamp_millis() + S10;
+    h.write_local("save.bin", b"edited-on-phone", edited_at);
+
+    let second = h.sync().await;
+
+    assert_eq!(second.uploaded, 1);
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"edited-on-phone");
+}
+
+#[tokio::test]
+async fn remote_entries_with_invalid_paths_are_skipped_and_the_rest_syncs() {
+    let h = Harness::new().await;
+    h.seed_remote("ok.bin", b"valid", T, None);
+    for bad in [
+        "../escaped.bin",
+        "../../escaped2.bin",
+        "a/../b.bin",
+        r"C:\x.bin",
+        "CON.sav",
+        "a:b.sav",
+    ] {
+        h.seed_remote(bad, b"skipped", T, None);
+    }
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.downloaded, 1);
+    assert_eq!(summary.failed, 0);
+    assert_eq!(h.pending_ops().await, 0);
+    assert_eq!(h.read_local("ok.bin"), b"valid");
+    let root = h.saves_dir.parent().unwrap();
+    for escaped in [
+        root.join("escaped.bin"),
+        h._tmp.path().join("escaped2.bin"),
+        h.saves_dir.join("b.bin"),
+        h.saves_dir.join("a").join("b.bin"),
+    ] {
+        assert!(!escaped.exists(), "{escaped:?}");
+    }
+    let local: Vec<_> = std::fs::read_dir(&h.saves_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(local, vec![std::ffi::OsString::from("ok.bin")]);
 }
 
 /// Desligamento sinalizado antes do sync: nenhum emulador chega a ser
@@ -1353,4 +1602,282 @@ async fn falha_de_sync_publica_notificacao_de_erro() {
         titles.iter().any(|t| t.contains("falha")),
         "esperava a notificação de erro; recebi {titles:?}"
     );
+}
+
+#[tokio::test]
+async fn grouped_local_file_syncs_under_its_canonical_path() {
+    let h = Harness::new().await;
+    h.write_local("Snes9x/Chrono Trigger.srm", b"sram", T);
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!(summary.uploaded, 1);
+    assert_eq!(
+        h.remote_content("Chrono Trigger.srm").as_deref(),
+        Some(&b"sram"[..])
+    );
+    assert!(h.remote_content("Snes9x/Chrono Trigger.srm").is_none());
+    let keys: Vec<String> =
+        h.db.with(manifest::list_all)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.rel_path)
+            .collect();
+    assert_eq!(keys, ["Chrono Trigger.srm"]);
+
+    let second = h.sync_with_layout("{core}/{name}").await;
+    assert_eq!((second.uploaded, second.downloaded), (0, 0));
+}
+
+#[tokio::test]
+async fn local_collision_blocks_the_canonical_path_in_both_directions() {
+    let h = Harness::new().await;
+    h.write_local("Gambatte/Tetris.srm", b"gb", T);
+    h.write_local("FCEUmm/Tetris.srm", b"nes", T + S10);
+    h.seed_remote("Tetris.srm", b"remote", T + 2 * S10, Some("other-device"));
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!((summary.uploaded, summary.downloaded), (0, 0));
+    assert_eq!(
+        h.remote_content("Tetris.srm").as_deref(),
+        Some(&b"remote"[..])
+    );
+    assert_eq!(h.read_local("Gambatte/Tetris.srm"), b"gb");
+    assert_eq!(h.read_local("FCEUmm/Tetris.srm"), b"nes");
+    assert!(!h.saves_dir.join("Tetris.srm").exists());
+    assert!(h
+        .engine
+        .recent_errors()
+        .iter()
+        .any(|e| e.message.contains("Tetris.srm") && e.emulator.as_deref() == Some(EMU)));
+}
+
+#[tokio::test]
+async fn exclusions_match_the_canonical_path() {
+    let h = Harness::new().await;
+    h.write_local("Gambatte/Tetris.srm", b"gb", T);
+    h.write_local("FCEUmm/Tetris.srm", b"nes", T);
+    h.write_local("Snes9x/Chrono Trigger.srm", b"sram", T);
+    let mut target = h.layout_target("{core}/{name}").await;
+    target.exclude_patterns = vec!["Tetris.srm".into()];
+
+    let summary = h.sync_target(target).await;
+
+    assert_eq!(summary.uploaded, 1);
+    assert!(h.remote_content("Tetris.srm").is_none());
+    assert!(h.engine.recent_errors().is_empty());
+}
+
+#[tokio::test]
+async fn new_download_without_a_known_group_is_not_written_anywhere() {
+    let h = Harness::new().await;
+    h.seed_remote("Chrono Trigger.srm", b"sram", T, Some("other-device"));
+
+    let summary = h.sync_with_layout("{core}/{name}").await;
+
+    assert_eq!(summary.downloaded, 0);
+    assert_eq!(summary.failed, 1);
+    assert_eq!(std::fs::read_dir(&h.saves_dir).unwrap().count(), 0);
+}
+
+/// Turns each name into a pending conflict: synced once, then changed on both sides.
+async fn make_conflicts(h: &Harness, names: &[&str]) -> Vec<conflicts::Conflict> {
+    for name in names {
+        h.write_local(name, b"v1", T);
+    }
+    h.sync().await;
+    for name in names {
+        h.write_local(name, format!("{name}-local").as_bytes(), T + S10);
+        h.drive.overwrite_as_device(
+            EMU,
+            SyncCategory::Saves,
+            name,
+            format!("{name}-remote").as_bytes(),
+            T + 2 * S10,
+            "outro-dispositivo",
+        );
+    }
+    h.sync().await;
+    let all = h.db.with(conflicts::list_all).await.unwrap();
+    names
+        .iter()
+        .map(|name| {
+            all.iter()
+                .find(|c| c.rel_path == *name)
+                .cloned()
+                .expect("both sides changed, so the sync records a conflict")
+        })
+        .collect()
+}
+
+fn choice(c: &conflicts::Conflict, keep: ConflictResolution) -> ConflictChoice {
+    ConflictChoice {
+        emulator: c.emulator.clone(),
+        category: c.category,
+        rel_path: c.rel_path.clone(),
+        keep,
+        local_mtime_ms: c.local_mtime_ms,
+        remote_mtime_ms: c.remote_mtime_ms,
+    }
+}
+
+fn outcomes(results: &[ConflictChoiceResult]) -> Vec<(&str, ResolveOutcome)> {
+    results
+        .iter()
+        .map(|r| (r.rel_path.as_str(), r.outcome))
+        .collect()
+}
+
+#[tokio::test]
+async fn batch_resolution_applies_each_choice_and_unblocks() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Remote),
+            choice(&b, ConflictResolution::Local),
+        ])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![("a.bin", ResolveOutcome::Ok), ("b.bin", ResolveOutcome::Ok)]
+    );
+    assert!(!h.has_conflict().await);
+    assert_eq!(h.read_local("a.bin"), b"a.bin-remote");
+    assert_eq!(h.remote_content("b.bin").unwrap(), b"b.bin-local");
+
+    let after = h.sync().await;
+    assert_eq!(after.uploaded + after.downloaded + after.conflicts, 0);
+}
+
+#[tokio::test]
+async fn batch_resolution_keeps_going_after_a_failed_item() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+    std::fs::remove_file(h.saves_dir.join("a.bin")).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Local),
+            choice(&b, ConflictResolution::Remote),
+        ])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![
+            ("a.bin", ResolveOutcome::Failed),
+            ("b.bin", ResolveOutcome::Ok)
+        ]
+    );
+    assert!(results[0].error.is_some());
+    assert!(results[1].error.is_none());
+    let remaining = h.db.with(conflicts::list_all).await.unwrap();
+    assert_eq!(remaining.len(), 1, "the failed conflict stays pending");
+    assert_eq!(remaining[0].rel_path, "a.bin");
+    assert_eq!(h.remote_content("a.bin").unwrap(), b"a.bin-remote");
+}
+
+#[tokio::test]
+async fn batch_resolution_skips_conflicts_that_changed_since_listing() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["a.bin"]).await).unwrap();
+    let mut stale = choice(&a, ConflictResolution::Local);
+    stale.remote_mtime_ms -= 1;
+    let mut gone = stale.clone();
+    gone.rel_path = "missing.bin".into();
+    gone.remote_mtime_ms = a.remote_mtime_ms;
+
+    let results = h.engine.resolve_conflicts(vec![stale, gone]).await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![
+            ("a.bin", ResolveOutcome::Changed),
+            ("missing.bin", ResolveOutcome::Changed)
+        ]
+    );
+    assert!(
+        h.has_conflict().await,
+        "a changed conflict is left untouched"
+    );
+    assert_eq!(h.remote_content("a.bin").unwrap(), b"a.bin-remote");
+    assert_eq!(h.read_local("a.bin"), b"a.bin-local");
+}
+
+#[tokio::test]
+async fn batch_resolution_of_an_empty_list_does_nothing() {
+    let h = Harness::new().await;
+    let mut events = h.subscribe();
+
+    let results = h.engine.resolve_conflicts(Vec::new()).await;
+
+    assert!(results.is_empty());
+    assert!(events.try_recv().is_err(), "no progress for an empty batch");
+}
+
+#[tokio::test]
+async fn batch_resolution_reports_progress_per_item() {
+    let h = Harness::new().await;
+    let [a, b] = <[_; 2]>::try_from(make_conflicts(&h, &["a.bin", "b.bin"]).await).unwrap();
+    let mut events = h.subscribe();
+
+    h.engine
+        .resolve_conflicts(vec![
+            choice(&a, ConflictResolution::Remote),
+            choice(&b, ConflictResolution::Remote),
+        ])
+        .await;
+
+    let mut seen = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::ConflictResolveProgress(p) = event {
+            seen.push((p.completed, p.total));
+        }
+    }
+    assert_eq!(seen, vec![(0, 2), (1, 2), (2, 2)]);
+}
+
+#[tokio::test]
+async fn keeping_local_backs_up_the_remote_version_before_uploading() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["save.bin"]).await).unwrap();
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![choice(&a, ConflictResolution::Local)])
+        .await;
+
+    assert_eq!(outcomes(&results), vec![("save.bin", ResolveOutcome::Ok)]);
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"save.bin-local");
+    assert_eq!(
+        h.backup_of("save.bin").unwrap(),
+        b"save.bin-remote",
+        "the replaced remote version is kept as a backup"
+    );
+}
+
+#[tokio::test]
+async fn keeping_local_uploads_nothing_when_the_remote_backup_fails() {
+    let h = Harness::new().await;
+    let [a] = <[_; 1]>::try_from(make_conflicts(&h, &["save.bin"]).await).unwrap();
+    h.drive.set_fail_downloads(true);
+
+    let results = h
+        .engine
+        .resolve_conflicts(vec![choice(&a, ConflictResolution::Local)])
+        .await;
+
+    assert_eq!(
+        outcomes(&results),
+        vec![("save.bin", ResolveOutcome::Failed)]
+    );
+    assert_eq!(h.remote_content("save.bin").unwrap(), b"save.bin-remote");
+    assert!(h.has_conflict().await);
 }

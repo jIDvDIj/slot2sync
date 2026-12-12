@@ -261,6 +261,34 @@ export interface Conflict {
 /** `sync::ConflictResolution` — qual versão manter ao resolver um conflito */
 export type ConflictResolution = "local" | "remote";
 
+/** `sync::ConflictChoice` — one row of `resolve_conflicts`, with the mtimes the UI listed */
+export interface ConflictChoice {
+  emulator: string;
+  category: Conflict["category"];
+  relPath: string;
+  keep: ConflictResolution;
+  localMtimeMs: number;
+  remoteMtimeMs: number;
+}
+
+/** `sync::ResolveOutcome` — `changed`: the conflict is gone or moved since it was listed */
+export type ResolveOutcome = "ok" | "changed" | "failed";
+
+/** `sync::ConflictChoiceResult` */
+export interface ConflictChoiceResult {
+  emulator: string;
+  category: Conflict["category"];
+  relPath: string;
+  outcome: ResolveOutcome;
+  error: AppErrorPayload | null;
+}
+
+/** `sync::ConflictResolveProgress` — payload of `conflict:resolve-progress` */
+export interface ConflictResolveProgress {
+  completed: number;
+  total: number;
+}
+
 /** `sync::engine::SyncStarted` — payload do evento `sync:started` */
 export interface SyncStarted {
   trigger: string;
@@ -354,6 +382,7 @@ export const EVT = {
   SYNC_COMPLETED: "sync:completed",
   SYNC_ERROR: "sync:error",
   SYNC_CONFLICT: "sync:conflict",
+  CONFLICT_RESOLVE_PROGRESS: "conflict:resolve-progress",
   SYNC_STATE_CHANGED: "sync:state-changed",
   SYNC_CANCELLED: "sync:cancelled",
   AUTH_STATUS: "auth:status",

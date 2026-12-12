@@ -17,8 +17,9 @@ import { useShortcut } from "./hooks/useShortcut";
 import { useSyncedGames } from "./hooks/useSyncedGames";
 import { useSyncEvents } from "./hooks/useSyncEvents";
 import { useUpdate } from "./hooks/useUpdate";
-import { routeKey, type Route } from "./lib/navigation";
+import { routeKey, type LeaveGuard, type Route } from "./lib/navigation";
 import { ActivityPage } from "./pages/ActivityPage";
+import { ConflictsPage } from "./pages/ConflictsPage";
 import { EmulatorPage } from "./pages/EmulatorPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -113,7 +114,7 @@ function MainScreen({
   const { t } = useTranslation();
   const sync = useSyncEvents();
   const { emulators, loading, error, refresh, remove } = useEmulators();
-  const { conflicts, reload: reloadConflicts } = useConflicts();
+  const { conflicts, loading: conflictsLoading, reload: reloadConflicts } = useConflicts();
   const { ops: pendingOps, reload: reloadPending } = usePendingOps();
   const games = useSyncedGames();
   const syncAction = useSyncAction();
@@ -123,11 +124,20 @@ function MainScreen({
   const [addOpen, setAddOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const leaveGuard = useRef<LeaveGuard | null>(null);
 
   const navigate = useCallback((next: Route) => {
-    setRoute(next);
-    setScrolled(false);
-    scrollRef.current?.scrollTo({ top: 0 });
+    const go = () => {
+      setRoute(next);
+      setScrolled(false);
+      scrollRef.current?.scrollTo({ top: 0 });
+    };
+    if (leaveGuard.current?.(go)) return;
+    go();
+  }, []);
+
+  const registerLeaveGuard = useCallback((guard: LeaveGuard | null) => {
+    leaveGuard.current = guard;
   }, []);
 
   const activeRoute: Route =
@@ -150,6 +160,8 @@ function MainScreen({
 
   const openEmulator = (name: string) => navigate({ name: "emulator", emulator: name });
   const openAddEmulator = () => setAddOpen(true);
+  const openConflicts = (emulator: string | null = null) =>
+    navigate({ name: "conflicts", emulator });
 
   let title: string;
   let page: ReactNode;
@@ -168,6 +180,7 @@ function MainScreen({
           onOpenEmulator={openEmulator}
           onAddEmulator={openAddEmulator}
           onOpenActivity={() => navigate({ name: "activity" })}
+          onOpenConflicts={() => openConflicts()}
         />
       );
       break;
@@ -188,7 +201,7 @@ function MainScreen({
             await remove(name);
             navigate({ name: "overview" });
           }}
-          onConflictResolved={reloadConflicts}
+          onOpenConflicts={() => openConflicts(selectedProfile.name)}
           onPendingChanged={reloadPending}
           onSyncNow={syncAction.run}
         />
@@ -205,8 +218,21 @@ function MainScreen({
           conflicts={conflicts}
           pendingOps={pendingOps}
           onPendingChanged={reloadPending}
-          onOpenEmulator={openEmulator}
+          onOpenConflicts={openConflicts}
           onSyncNow={syncAction.run}
+        />
+      );
+      break;
+    case "conflicts":
+      title = t("nav.conflicts");
+      page = (
+        <ConflictsPage
+          conflicts={conflicts}
+          loading={conflictsLoading}
+          initialEmulator={activeRoute.emulator}
+          compact={compact}
+          onResolved={reloadConflicts}
+          registerLeaveGuard={registerLeaveGuard}
         />
       );
       break;
@@ -263,7 +289,7 @@ function MainScreen({
             sidebarHidden={sidebarHidden}
             onToggleSidebar={() => setSidebarHidden(!sidebarHidden)}
             onBack={
-              compact && activeRoute.name === "emulator"
+              compact && (activeRoute.name === "emulator" || activeRoute.name === "conflicts")
                 ? () => navigate({ name: "overview" })
                 : undefined
             }

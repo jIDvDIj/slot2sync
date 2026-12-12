@@ -8,9 +8,11 @@
 mod conflict;
 mod diff;
 mod engine;
+pub mod layout;
 #[cfg(mobile)]
 pub mod mobile_storage;
 pub mod queue;
+mod remote_path;
 // `not(windows)`: o MockRuntime do tauri quebra o exe de teste no Windows
 // (STATUS_ENTRYPOINT_NOT_FOUND); os cenários rodam no Linux/macOS, onde a
 // cobertura também é medida.
@@ -26,9 +28,11 @@ pub(crate) use conflict::eq_within_tolerance;
 #[cfg(desktop)]
 pub(crate) use diff::{is_temp_name, tmp_name};
 pub use engine::{
-    ConflictResolution, ErrorEntry, LastSync, LastSyncStore, SyncEngine, SyncError, SyncStarted,
-    SyncState, SyncStateChanged, SyncSummary,
+    ConflictChoice, ConflictChoiceResult, ConflictResolution, ConflictResolveProgress, ErrorEntry,
+    LastSync, LastSyncStore, SyncEngine, SyncError, SyncStarted, SyncState, SyncStateChanged,
+    SyncSummary,
 };
+pub use layout::Layout;
 #[cfg(desktop)]
 pub use storage::DesktopStorage;
 pub use storage::{FileLoc, LocalStorage};
@@ -119,6 +123,8 @@ pub struct SyncTarget {
     pub categories: Vec<(SyncCategory, Vec<PathBuf>)>,
     /// Padrões glob de arquivos a ignorar no sync (herdados do perfil).
     pub exclude_patterns: Vec<String>,
+    /// Categories missing here use [`Layout::Identity`].
+    pub layouts: Vec<(SyncCategory, Layout)>,
 }
 
 impl SyncTarget {
@@ -132,7 +138,16 @@ impl SyncTarget {
                 (SyncCategory::Config, profile.config_paths.clone()),
             ],
             exclude_patterns: profile.exclude_patterns.clone(),
+            layouts: Vec::new(),
         }
+    }
+
+    pub fn layout_for(&self, category: SyncCategory) -> Layout {
+        self.layouts
+            .iter()
+            .find(|(cat, _)| *cat == category)
+            .map(|(_, layout)| layout.clone())
+            .unwrap_or_default()
     }
 }
 
@@ -205,5 +220,45 @@ mod tests {
         assert_eq!(by_cat(SyncCategory::Saves), 1);
         assert_eq!(by_cat(SyncCategory::Config), 2);
         assert_eq!(by_cat(SyncCategory::Savestates), 0);
+    }
+
+    #[test]
+    fn profile_targets_use_identity_layouts() {
+        let profile = EmulatorProfile {
+            name: "PPSSPP".into(),
+            root_path: PathBuf::from("/root"),
+            saves_paths: vec![PathBuf::from("SAVEDATA")],
+            config_paths: vec![],
+            state_paths: vec![],
+            exclude_patterns: vec![],
+        };
+
+        let target = SyncTarget::from_profile(&profile);
+
+        for category in [
+            SyncCategory::Saves,
+            SyncCategory::Savestates,
+            SyncCategory::Config,
+        ] {
+            assert_eq!(target.layout_for(category), Layout::Identity);
+        }
+    }
+
+    #[test]
+    fn layout_for_returns_the_registered_category_layout() {
+        let by_core = Layout::parse("{core}/{name}").unwrap();
+        let target = SyncTarget {
+            label: "RetroArch".into(),
+            root: PathBuf::from("/root"),
+            categories: vec![(SyncCategory::Saves, vec![PathBuf::from("saves")])],
+            exclude_patterns: vec![],
+            layouts: vec![(SyncCategory::Saves, by_core.clone())],
+        };
+
+        assert_eq!(target.layout_for(SyncCategory::Saves), by_core);
+        assert_eq!(
+            target.layout_for(SyncCategory::Savestates),
+            Layout::Identity
+        );
     }
 }

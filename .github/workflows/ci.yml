@@ -29,6 +29,16 @@ jobs:
       - name: i18n parity check
         run: npm run i18n:check
 
+      # tauri android dev writes the local Google scheme into the manifest;
+      # each build registers its own client's scheme through --config.
+      - name: No Google OAuth scheme in the Android manifest
+        run: |
+          manifest=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          if grep -n "com.googleusercontent.apps." "$manifest"; then
+            echo "::error file=$manifest::Remove the Google OAuth scheme added by a local build (git checkout -- $manifest)."
+            exit 1
+          fi
+
       - name: Build frontend
         run: npm run build
 
@@ -88,7 +98,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Instalar cargo-audit
-        uses: taiki-e/install-action@v2.87.9
+        uses: taiki-e/install-action@v2.90.17
         with:
           tool: cargo-audit
 
@@ -105,7 +115,7 @@ jobs:
 
   # Varredura de segredos no diff do PR (gitleaks). Complementa o secret
   # scanning nativo do GitHub, que só reconhece formatos de provedores
-  # conhecidos — pega também padrões "nossos" (ex.: PROXY_SECRET).
+  # conhecidos — pega também um `.env` commitado por engano.
   secrets:
     runs-on: ubuntu-latest
     steps:
@@ -133,10 +143,6 @@ jobs:
   # Compila o backend para o target Android (cargo check). Sem isso, uma quebra
   # em código #[cfg(mobile)] só apareceria na hora da release — os demais jobs
   # compilam apenas o target desktop. Não builda APK: sem Gradle, sem keystore.
-  #
-  # DESABILITADO temporariamente junto com o build Android do release.yml
-  # (secrets ANDROID_* pendentes). Para reativar: remover o `if: false` abaixo
-  # e devolver `android-check` ao needs do job ci-passed.
   android-check:
     if: false
     runs-on: ubuntu-latest
@@ -190,7 +196,7 @@ jobs:
           workspaces: ./src-tauri -> target
 
       - name: Instalar cargo-tarpaulin
-        uses: taiki-e/install-action@v2.87.9
+        uses: taiki-e/install-action@v2.90.17
         with:
           tool: cargo-tarpaulin
 

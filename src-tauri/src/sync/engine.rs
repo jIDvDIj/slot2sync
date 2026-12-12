@@ -18,14 +18,14 @@ use tokio_util::sync::CancellationToken;
 use super::conflict::{SyncAction, TIMESTAMP_TOLERANCE_MS};
 use super::diff::{self, CategoryPlan, LocalFile, PlannedOp};
 use super::storage::{FileLoc, LocalStorage};
-use super::{SyncCategory, SyncDirection, SyncProgress, SyncTarget};
+use super::{Layout, SyncCategory, SyncDirection, SyncProgress, SyncTarget};
 use crate::constants::{
     DRIVE_BATCH_MAX_OPS, DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, DRIVE_MAX_CONCURRENT_TRANSFERS,
     DRIVE_SIMPLE_UPLOAD_MAX_BYTES, MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS,
 };
 use crate::error::{AppError, AppResult};
 use crate::events::bus::{AppEvent, EventBus};
-use crate::remote::{BatchUploadOp, DeviceTag, RemoteProvider};
+use crate::remote::{BatchUploadOp, DeviceTag, RemoteFile, RemoteProvider};
 use crate::storage::conflicts::{self, Conflict};
 use crate::storage::db::Db;
 use crate::storage::manifest::{self, ManifestEntry, FLAG_CONFLICT, FLAG_PENDING};
@@ -178,9 +178,50 @@ pub enum ConflictResolution {
     Remote,
 }
 
+/// One row of a batch resolution, with the mtimes the UI saw when it listed it. (→ ipc.ts)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictChoice {
+    pub emulator: String,
+    pub category: SyncCategory,
+    pub rel_path: String,
+    pub keep: ConflictResolution,
+    pub local_mtime_ms: i64,
+    pub remote_mtime_ms: i64,
+}
+
+/// `changed`: the conflict is gone or its mtimes moved since the UI listed it. (→ ipc.ts)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ResolveOutcome {
+    Ok,
+    Changed,
+    Failed,
+}
+
+/// (→ ipc.ts)
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictChoiceResult {
+    pub emulator: String,
+    pub category: SyncCategory,
+    pub rel_path: String,
+    pub outcome: ResolveOutcome,
+    pub error: Option<AppError>,
+}
+
+/// Payload of `conflict:resolve-progress`. (→ ipc.ts)
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConflictResolveProgress {
+    pub completed: u32,
+    pub total: u32,
+}
+
 struct CategoryCtx {
     emulator: String,
     category: SyncCategory,
+    layout: Layout,
     direction: SyncDirection,
     /// Pasta da categoria no Drive e sua chave de cache.
     folder_id: String,
@@ -658,7 +699,7 @@ impl SyncEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn sync_target(
+    pub(super) async fn sync_target(
         &self,
         target: &SyncTarget,
         direction: SyncDirection,
@@ -728,8 +769,11 @@ impl SyncEngine {
                 }
                 Err(err) => return Err(err),
             };
+            let remote = skip_unsupported_remote_paths(&target.label, *category, remote);
 
-            let mut local = self.storage.scan(&target.root, bases).await?;
+            let layout = target.layout_for(*category);
+            let (mut local, mut collisions) =
+                super::layout::map_scan(&layout, self.storage.scan(&target.root, bases).await?);
 
             // Camada de mtime virtual: em FAT32 o mtime que o download gravou
             // não é o que o disco guardou. Onde há override válido, o diff
@@ -742,6 +786,7 @@ impl SyncEngine {
             // fora do sync nas duas direções (nem sobem nem descem).
             let mut remote = remote;
             if let Some(set) = &exclude {
+                collisions.retain(|c| !set.is_match(&c.canonical));
                 let before = local.len() + remote.len();
                 local.retain(|f| !set.is_match(&f.rel_path));
                 remote.retain(|f| !set.is_match(&f.rel_path));
@@ -752,6 +797,32 @@ impl SyncEngine {
                         categoria = category.as_str(),
                         arquivos = excluded,
                         "arquivos ignorados pelos padrões de exclusão"
+                    );
+                }
+            }
+
+            // Non-destructive guarantee: with the local side out of the plan,
+            // the remote copy would otherwise be downloaded over one of them.
+            if !collisions.is_empty() {
+                let blocked: std::collections::HashSet<&str> =
+                    collisions.iter().map(|c| c.canonical.as_str()).collect();
+                remote.retain(|f| !blocked.contains(f.rel_path.as_str()));
+                for collision in &collisions {
+                    tracing::warn!(
+                        emulator = %target.label,
+                        category = category.as_str(),
+                        canonical = %collision.canonical,
+                        local_paths = ?collision.local_paths,
+                        "local files share one canonical path; skipped in both directions"
+                    );
+                    self.record_error(
+                        Some(&target.label),
+                        format!(
+                            "{}: {} map to the same file \"{}\"; keep only one of them",
+                            category.as_str(),
+                            collision.local_paths.join(", "),
+                            collision.canonical
+                        ),
                     );
                 }
             }
@@ -851,16 +922,24 @@ impl SyncEngine {
 
             self.transition(SyncState::Syncing, Some(&target.label));
 
+            // A symlinked base (EmuDeck layout) must be resolved here:
+            // `write_atomic` refuses a destination whose parent is a symlink.
+            let download_base = self
+                .storage
+                .resolve_base(&self.storage.join(
+                    &self.storage.root_loc(&target.root),
+                    &bases[0].to_string_lossy().replace('\\', "/"),
+                ))
+                .await;
+
             let ctx = CategoryCtx {
                 emulator: target.label.clone(),
                 category: *category,
+                layout,
                 direction,
                 folder_id,
                 folder_key,
-                download_base: self.storage.join(
-                    &self.storage.root_loc(&target.root),
-                    &bases[0].to_string_lossy().replace('\\', "/"),
-                ),
+                download_base,
                 backup_base: FileLoc::from_path(
                     self.backup_dir
                         .join(&target.label)
@@ -1171,8 +1250,11 @@ impl SyncEngine {
             let remote = plan[orphan_idx].remote.as_ref().expect("órfão tem remoto");
 
             // Subpasta mudou? Então o rename também move de parent.
-            let (new_dir, new_name) = split_rel_path(&op.rel_path);
-            let (old_dir, _) = split_rel_path(&orphan_rel);
+            let RenameTarget {
+                new_dir,
+                new_name,
+                old_dir,
+            } = rename_target(&op.rel_path, remote);
             let parents = if new_dir == old_dir {
                 Some((None, None))
             } else {
@@ -1779,7 +1861,15 @@ impl SyncEngine {
 
         let dest = match op.local.as_ref() {
             Some(local) => local.loc.clone(),
-            None => self.storage.join(&ctx.download_base, &op.rel_path),
+            None => {
+                let local_rel = ctx.layout.to_local(&op.rel_path, &[]).ok_or_else(|| {
+                    AppError::Other(format!(
+                        "no local folder known for \"{}\" in this layout",
+                        op.rel_path
+                    ))
+                })?;
+                self.storage.join(&ctx.download_base, &local_rel)
+            }
         };
 
         // NTFS é case-preserving mas case-insensitive: "Save.bin" e "save.bin"
@@ -2106,24 +2196,106 @@ impl SyncEngine {
         rel_path: &str,
         keep: ConflictResolution,
     ) -> AppResult<()> {
-        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
         let conflict = self
-            .db
-            .with(move |conn| conflicts::get(conn, &emu, category, &rel))
+            .load_conflict(emulator, category, rel_path)
             .await?
             .ok_or_else(|| AppError::Other("conflito não encontrado".into()))?;
+        self.apply_resolution(&conflict, keep).await
+    }
 
+    /// Resolves each choice in order and keeps going past failures.
+    pub async fn resolve_conflicts(
+        &self,
+        choices: Vec<ConflictChoice>,
+    ) -> Vec<ConflictChoiceResult> {
+        if choices.is_empty() {
+            return Vec::new();
+        }
+        // Waits for a running sync instead of racing its writes; a sync started now waits for this.
+        let _guard = self.running.lock().await;
+        let total = choices.len() as u32;
+        self.publish_resolve_progress(0, total);
+
+        let mut results = Vec::with_capacity(choices.len());
+        for (done, choice) in (1..).zip(choices) {
+            let (outcome, error) = match self.resolve_choice(&choice).await {
+                Ok(outcome) => (outcome, None),
+                Err(err) => {
+                    tracing::warn!(emulator = %choice.emulator, file = %choice.rel_path, error = %err, "conflict resolution failed");
+                    (ResolveOutcome::Failed, Some(err))
+                }
+            };
+            results.push(ConflictChoiceResult {
+                emulator: choice.emulator,
+                category: choice.category,
+                rel_path: choice.rel_path,
+                outcome,
+                error,
+            });
+            self.publish_resolve_progress(done, total);
+        }
+        results
+    }
+
+    async fn resolve_choice(&self, choice: &ConflictChoice) -> AppResult<ResolveOutcome> {
+        let current = self
+            .load_conflict(&choice.emulator, choice.category, &choice.rel_path)
+            .await?
+            .filter(|c| {
+                c.local_mtime_ms == choice.local_mtime_ms
+                    && c.remote_mtime_ms == choice.remote_mtime_ms
+            });
+        let Some(conflict) = current else {
+            return Ok(ResolveOutcome::Changed);
+        };
+        self.apply_resolution(&conflict, choice.keep).await?;
+        Ok(ResolveOutcome::Ok)
+    }
+
+    fn publish_resolve_progress(&self, completed: u32, total: u32) {
+        self.bus
+            .publish(AppEvent::ConflictResolveProgress(ConflictResolveProgress {
+                completed,
+                total,
+            }));
+    }
+
+    async fn load_conflict(
+        &self,
+        emulator: &str,
+        category: SyncCategory,
+        rel_path: &str,
+    ) -> AppResult<Option<Conflict>> {
+        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
+        self.db
+            .with(move |conn| conflicts::get(conn, &emu, category, &rel))
+            .await
+    }
+
+    async fn apply_resolution(&self, c: &Conflict, keep: ConflictResolution) -> AppResult<()> {
         match keep {
-            ConflictResolution::Remote => self.resolve_keep_remote(&conflict).await?,
-            ConflictResolution::Local => self.resolve_keep_local(&conflict).await?,
+            ConflictResolution::Remote => self.resolve_keep_remote(c).await?,
+            ConflictResolution::Local => self.resolve_keep_local(c).await?,
         }
 
-        let (emu, rel) = (emulator.to_string(), rel_path.to_string());
+        let (emu, category, rel) = (c.emulator.clone(), c.category, c.rel_path.clone());
         self.db
             .with(move |conn| conflicts::remove(conn, &emu, category, &rel))
             .await?;
-        tracing::info!(emulador = %emulator, arquivo = %rel_path, ?keep, "conflito resolvido");
+        tracing::info!(emulador = %c.emulator, arquivo = %c.rel_path, ?keep, "conflito resolvido");
         Ok(())
+    }
+
+    /// Where a resolution keeps the version it replaces.
+    fn conflict_backup_dest(&self, c: &Conflict) -> FileLoc {
+        let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+        let backup_base = FileLoc::from_path(
+            self.backup_dir
+                .join(&c.emulator)
+                .join(format!("conflito-{stamp}"))
+                .join(c.category.as_str()),
+        );
+        self.storage.join(&backup_base, &c.rel_path)
     }
 
     /// Mantém a versão remota: faz backup do local e baixa por cima.
@@ -2131,14 +2303,7 @@ impl SyncEngine {
         let remote_provider = self.remote()?;
         let dest = self.storage.loc_from_stored(&c.local_abs_path);
         if self.storage.exists(&dest).await {
-            let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
-            let backup_base = FileLoc::from_path(
-                self.backup_dir
-                    .join(&c.emulator)
-                    .join(format!("conflito-{stamp}"))
-                    .join(c.category.as_str()),
-            );
-            let backup_dest = self.storage.join(&backup_base, &c.rel_path);
+            let backup_dest = self.conflict_backup_dest(c);
             self.storage.copy_to(&dest, &backup_dest).await?;
             tracing::info!(arquivo = %c.rel_path, backup = %backup_dest, "backup local antes de resolver conflito (manter versão remota)");
         }
@@ -2163,7 +2328,7 @@ impl SyncEngine {
         .await
     }
 
-    /// Mantém o local: envia a versão local por cima da remota.
+    /// Mantém o local: guarda a versão remota em backup e envia a local por cima.
     async fn resolve_keep_local(&self, c: &Conflict) -> AppResult<()> {
         let remote_provider = self.remote()?;
         let src = self.storage.loc_from_stored(&c.local_abs_path);
@@ -2171,6 +2336,14 @@ impl SyncEngine {
         let size_bytes = content.len() as i64;
         let content_hash = super::sha256_hex(&content);
         let local_mtime = self.storage.mtime_ms(&src).await?;
+
+        // Non-destructive: without a backup of the remote version, nothing is uploaded.
+        let replaced = remote_provider.download(&c.remote_file_id).await?;
+        let backup_dest = self.conflict_backup_dest(c);
+        self.storage
+            .write_atomic(&backup_dest, &replaced, Some(c.remote_mtime_ms))
+            .await?;
+        tracing::info!(file = %c.rel_path, backup = %backup_dest, "remote version backed up before keeping the local one");
         let device = self
             .db
             .with(settings::device_name)
@@ -2280,6 +2453,31 @@ fn split_rel_path(rel_path: &str) -> (Option<&str>, &str) {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct RenameTarget<'a> {
+    new_dir: Option<&'a str>,
+    new_name: &'a str,
+    old_dir: Option<&'a str>,
+}
+
+/// An orphan adopted from another layout (`remote_path != rel_path`) is
+/// renamed in its real folder: its canonical path says nothing about where it
+/// lives in the remote.
+fn rename_target<'a>(new_canonical: &'a str, orphan: &'a RemoteFile) -> RenameTarget<'a> {
+    let (canonical_dir, new_name) = split_rel_path(new_canonical);
+    let (old_dir, _) = split_rel_path(&orphan.remote_path);
+    let new_dir = if orphan.remote_path == orphan.rel_path {
+        canonical_dir
+    } else {
+        old_dir
+    };
+    RenameTarget {
+        new_dir,
+        new_name,
+        old_dir,
+    }
+}
+
 /// Diretórios (relativos à categoria) que precisam existir no Drive para os
 /// uploads do plano — únicos e ordenados, para que pastas-pai sejam criadas
 /// antes das filhas e cada uma só uma vez.
@@ -2294,11 +2492,72 @@ fn upload_dirs(plan: &[PlannedOp]) -> Vec<&str> {
     dirs
 }
 
+/// Remote names are not constrained like local ones; entries whose path cannot
+/// map to a plain file under the category folder are left out of the sync.
+fn skip_unsupported_remote_paths(
+    emulator: &str,
+    category: SyncCategory,
+    mut remote: Vec<RemoteFile>,
+) -> Vec<RemoteFile> {
+    remote.retain(
+        |f| match super::remote_path::validate_remote_rel_path(&f.rel_path) {
+            Ok(()) => true,
+            Err(reason) => {
+                tracing::warn!(
+                    emulator,
+                    category = category.as_str(),
+                    path = %f.rel_path,
+                    reason,
+                    "skipping remote file with an unsupported path"
+                );
+                false
+            }
+        },
+    );
+    remote
+}
+
 #[cfg(test)]
 mod tests {
-    use super::upload_dirs;
+    use super::{rename_target, upload_dirs, RenameTarget};
+    use crate::remote::RemoteFile;
     use crate::sync::conflict::SyncAction;
     use crate::sync::diff::PlannedOp;
+
+    fn remote(rel_path: &str, remote_path: &str) -> RemoteFile {
+        RemoteFile {
+            id: "id-1".into(),
+            rel_path: rel_path.into(),
+            remote_path: remote_path.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rename_follows_the_new_canonical_folder() {
+        let orphan = remote("game-a/old.bin", "game-a/old.bin");
+        assert_eq!(
+            rename_target("game-b/new.bin", &orphan),
+            RenameTarget {
+                new_dir: Some("game-b"),
+                new_name: "new.bin",
+                old_dir: Some("game-a"),
+            }
+        );
+    }
+
+    #[test]
+    fn rename_of_an_adopted_file_keeps_its_real_folder() {
+        let orphan = remote("Old Name.srm", "Snes9x/Old Name.srm");
+        assert_eq!(
+            rename_target("New Name.srm", &orphan),
+            RenameTarget {
+                new_dir: Some("Snes9x"),
+                new_name: "New Name.srm",
+                old_dir: Some("Snes9x"),
+            }
+        );
+    }
 
     fn op(rel_path: &str, action: SyncAction) -> PlannedOp {
         PlannedOp {

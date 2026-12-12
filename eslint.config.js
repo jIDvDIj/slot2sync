@@ -36,12 +36,6 @@ export default tseslint.config(
     },
   },
   {
-    files: ["worker/**/*.js"],
-    languageOptions: {
-      globals: globals.worker,
-    },
-  },
-  {
     files: ["scripts/**/*.mjs"],
     languageOptions: {
       globals: globals.node,

@@ -24,6 +24,7 @@ export const common: Localized<typeof CommonEn> = {
     sidebar: "Navegação principal",
     overview: "Visão geral",
     activity: "Atividade",
+    conflicts: "Conflitos",
     settings: "Configurações",
     emulators: "Emuladores",
     addEmulator: "Adicionar emulador",
