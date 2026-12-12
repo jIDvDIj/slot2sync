@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jIDvDIj/slot2sync/actions/workflows/ci.yml/badge.svg)](https://github.com/jIDvDIj/slot2sync/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/jIDvDIj/slot2sync/graph/badge.svg)](https://codecov.io/gh/jIDvDIj/slot2sync)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jIDvDIj/slot2sync/badge)](https://scorecard.dev/viewer/?uri=github.com/jIDvDIj/slot2sync)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](./LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/jIDvDIj/slot2sync)](https://github.com/jIDvDIj/slot2sync/releases/latest)
 
