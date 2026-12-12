@@ -2,6 +2,13 @@ name: CI
 
 on:
   pull_request:
+  # Runs on develop feed the base-branch cache that new PRs restore from.
+  push:
+    branches: [develop]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -82,7 +89,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
+
+      - name: cargo fmt
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 
       - uses: swatinem/rust-cache@v2
         with:
