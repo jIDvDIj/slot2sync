@@ -137,6 +137,10 @@ jobs:
             --ignore RUSTSEC-2026-0194 \
             --ignore RUSTSEC-2026-0195
 
+      # Runtime dependencies only: Dependabot alerts cover the dev tooling.
+      - name: npm audit
+        run: npm audit --omit=dev --audit-level=high
+
   # Varredura de segredos no diff do PR (gitleaks). Complementa o secret
   # scanning nativo do GitHub, que só reconhece formatos de provedores
   # conhecidos — pega também um `.env` commitado por engano.
