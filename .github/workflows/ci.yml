@@ -14,6 +14,25 @@ permissions:
   contents: read
 
 jobs:
+  # Rust jobs are skipped when nothing they build or test has changed.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            rust:
+              - "src-tauri/**"
+              - ".github/workflows/ci.yml"
+
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -54,6 +73,8 @@ jobs:
   # bloquearia o gatekeeper ci-passed.)
   # Linux tests run in the coverage job.
   test:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -69,6 +90,8 @@ jobs:
 
   # Lints do Rust — o código está limpo hoje, então warnings são bloqueantes.
   clippy:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -145,6 +168,8 @@ jobs:
   # em código #[cfg(mobile)] só apareceria na hora da release — os demais jobs
   # compilam apenas o target desktop. Não builda APK: sem Gradle, sem keystore.
   android-check:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -180,6 +205,8 @@ jobs:
 
   # Testes Rust com cobertura (cargo-tarpaulin) + upload para o Codecov.
   coverage:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -217,7 +244,7 @@ jobs:
   # apenas o needs abaixo, sem mexer na configuração do GitHub.
   ci-passed:
     if: always()
-    needs: [checks, test, clippy, android-check, audit, licenses, coverage, secrets]
+    needs: [changes, checks, test, clippy, android-check, audit, licenses, coverage, secrets]
     runs-on: ubuntu-latest
     steps:
       - name: Verificar resultado de todos os jobs
@@ -225,8 +252,9 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "Resultados: $RESULTS"
+          # A skipped job had nothing to check; if "changes" fails, it fails here too.
           for r in $RESULTS; do
-            if [ "$r" != "success" ]; then
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
               echo "::error::Há job com resultado '$r' — CI reprovado."
               exit 1
             fi
