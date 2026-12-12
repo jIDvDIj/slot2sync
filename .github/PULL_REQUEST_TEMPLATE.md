@@ -1,26 +1,38 @@
-### Objetivo
+<!--
+Open pull requests against `develop`. `main` only receives merges from `develop`.
+Title and commits follow Conventional Commits in English: `type(scope): description`.
+The title sets the PR labels, and the commit types set the next release version.
+-->
 
-Descreva o objetivo desta mudança. Se resolve uma issue existente, referencie-a no corpo do PR
-(ex. `Closes #42`) — commits seguem [Conventional Commits](../CONTRIBUTING.md) em inglês
-(`tipo(escopo): descrição`).
+## Summary
 
-### Como testar
+<!-- What changes and why. Link the issue it resolves, e.g. `Closes #42`. -->
 
-Descreva o que foi testado e, se não houver testes automatizados cobrindo a mudança, como o
-revisor pode testar manualmente.
+## Testing
 
-### Screenshots
+<!-- What you ran, and how to verify manually anything not covered by automated tests. -->
 
-Se for uma mudança de UI, inclua screenshots do antes/depois. Se não, sinta-se à vontade para
-apagar esta seção.
+Platforms tested: <!-- Windows, Linux, macOS, Android -->
 
-### Documentação
+## Screenshots
 
-Se for uma mudança visível para o usuário (inclusive na fronteira IPC), inclua aqui um link para
-o PR correspondente no [`slot2sync-site`](https://github.com/jIDvDIj/slot2sync-site) ou descreva
-a mudança de documentação necessária.
+<!-- Before and after, for UI changes. Delete this section otherwise. -->
 
-## Autoria
+## Checklist
 
-O `AUTHORS` é regenerado periodicamente a partir do git log
-(`scripts/update-authors.sh`), usando o nome e e-mail do seu commit.
+Frontend:
+
+- [ ] `npm run lint`, `npm run format:check`, `npm run i18n:check` and `npm run build` pass
+- [ ] New UI text is in both `en` and `pt` locales
+
+Backend:
+
+- [ ] `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass (`--manifest-path src-tauri/Cargo.toml`)
+
+When it applies:
+
+- [ ] IPC changes are mirrored in Rust, `src/types/ipc.ts` and `src/lib/ipc.ts`
+- [ ] No sync path deletes files on the remote storage
+- [ ] Renamed persisted values (settings keys, SQLite tables, remote folders, serde fields) have a migration
+- [ ] No secrets, tokens or local OAuth scheme in the diff (`.env`, `AndroidManifest.xml`)
+- [ ] User-visible or developer-facing changes are documented in [`Slot2Sync-site`](https://github.com/jIDvDIj/Slot2Sync-site) (link the PR)
