@@ -145,7 +145,6 @@ jobs:
   # em código #[cfg(mobile)] só apareceria na hora da release — os demais jobs
   # compilam apenas o target desktop. Não builda APK: sem Gradle, sem keystore.
   android-check:
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -216,11 +215,9 @@ jobs:
   # Gatekeeper: único check a marcar como "required" na proteção de branch.
   # Agrega todos os jobs — adicionar/remover job no workflow exige atualizar
   # apenas o needs abaixo, sem mexer na configuração do GitHub.
-  # android-check está fora do needs enquanto desabilitado (if: false vira
-  # "skipped", e aqui só "success" passa) — devolver ao reativar.
   ci-passed:
     if: always()
-    needs: [checks, test, clippy, audit, licenses, coverage, secrets]
+    needs: [checks, test, clippy, android-check, audit, licenses, coverage, secrets]
     runs-on: ubuntu-latest
     steps:
       - name: Verificar resultado de todos os jobs
