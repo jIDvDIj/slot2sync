@@ -1,31 +1,29 @@
-version: 1
-labels:
-  - label: enhancement
-    title: ^feat\b
+enhancement:
+  - head-branch: ["^feat/"]
 
-  - label: bug
-    title: ^fix\b
+bug:
+  - head-branch: ["^fix/"]
 
-  - label: documentation
-    title: ^docs\b
+documentation:
+  - head-branch: ["^docs/"]
 
-  - label: performance
-    title: ^perf\b
+performance:
+  - head-branch: ["^perf/"]
 
-  - label: ci
-    title: ^ci\b
+ci:
+  - head-branch: ["^ci/"]
 
-  - label: tooling
-    title: ^build\b
+tooling:
+  - head-branch: ["^build/"]
 
-  - label: backend
-    files:
-      - "^src-tauri\\/.*"
+backend:
+  - changed-files:
+      - any-glob-to-any-file: "src-tauri/**"
 
-  - label: frontend
-    files:
-      - "^src\\/.*"
+frontend:
+  - changed-files:
+      - any-glob-to-any-file: "src/**"
 
-  - label: storage
-    files:
-      - "^src-tauri\\/src\\/storage\\/.*"
+storage:
+  - changed-files:
+      - any-glob-to-any-file: "src-tauri/src/storage/**"
