@@ -246,6 +246,12 @@ jobs:
           SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
         run: npm run tauri android build -- --target aarch64 --config "$RUNNER_TEMP/deep-link.json"
 
+      - name: Verify the APK signature
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+
       - name: Remover keystore
         if: always()
         run: rm -f slot2sync.jks src-tauri/gen/android/keystore.properties
