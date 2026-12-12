@@ -54,6 +54,12 @@ jobs:
           VERSION: ${{ steps.tag.outputs.new_version }}
           PREV_TAG: ${{ steps.tag.outputs.previous_tag }}
         run: |
+          # The tag action returns no version when there are no eligible commits.
+          if [ -z "$VERSION" ]; then
+            echo "::error::No new commits since $PREV_TAG, nothing to release."
+            exit 1
+          fi
+
           version="$VERSION"
 
           prev_version="${PREV_TAG#app-v}"
