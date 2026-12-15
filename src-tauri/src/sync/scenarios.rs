@@ -6,6 +6,7 @@
 //! feature `integration-tests` (hoje vazia).
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::engine::{ConflictChoice, ConflictChoiceResult, ConflictResolution, ResolveOutcome};
@@ -1880,4 +1881,62 @@ async fn keeping_local_uploads_nothing_when_the_remote_backup_fails() {
     );
     assert_eq!(h.remote_content("save.bin").unwrap(), b"save.bin-remote");
     assert!(h.has_conflict().await);
+}
+
+fn drain_reauth_events(rx: &mut tokio::sync::broadcast::Receiver<AppEvent>) -> (usize, usize) {
+    let (mut notifications, mut statuses) = (0, 0);
+    while let Ok(event) = rx.try_recv() {
+        match event {
+            AppEvent::Notify(_) => notifications += 1,
+            AppEvent::AuthStatus(status) if status.needs_reauth => statuses += 1,
+            _ => {}
+        }
+    }
+    (notifications, statuses)
+}
+
+async fn harness_with_rejected_credentials() -> Harness {
+    let h = Harness::new().await;
+    h.db.with(|conn| settings::set_notification_level(conn, NotificationLevel::All))
+        .await
+        .unwrap();
+    let mut second = h.db.with(emulators::list).await.unwrap().remove(0);
+    second.name = "PCSX2".into();
+    h.db.with(move |conn| emulators::upsert(conn, &second))
+        .await
+        .unwrap();
+    h.drive.reject_credentials();
+    h
+}
+
+#[tokio::test]
+async fn rejected_credentials_stop_the_run_and_notify_once() {
+    let h = harness_with_rejected_credentials().await;
+    let mut rx = h.subscribe();
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.failed, 1);
+    assert_eq!(h.drive.list_tree_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(drain_reauth_events(&mut rx), (1, 1));
+
+    h.sync().await;
+    assert_eq!(
+        drain_reauth_events(&mut rx),
+        (0, 1),
+        "no second notification"
+    );
+}
+
+#[tokio::test]
+async fn reconnecting_allows_a_new_sign_in_notification() {
+    let h = harness_with_rejected_credentials().await;
+    h.sync().await;
+
+    h.engine
+        .set_remote_provider(Some(h.drive.clone() as Arc<dyn RemoteProvider>));
+    let mut rx = h.subscribe();
+    h.sync().await;
+
+    assert_eq!(drain_reauth_events(&mut rx), (1, 1));
 }
