@@ -24,6 +24,7 @@ import { EmulatorPage } from "./pages/EmulatorPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { GlobalBanners } from "./shell/GlobalBanners";
+import { ReauthBanner } from "./shell/ReauthBanner";
 import { MainBanners } from "./shell/MainBanners";
 import { SHORTCUTS } from "./shell/shortcuts";
 import { Sidebar } from "./shell/Sidebar";
@@ -303,6 +304,11 @@ function MainScreen({
           <main className="content">
             <div className="banner-stack">
               {banners}
+              {auth.status?.needsReauth &&
+              settings?.storageProvider &&
+              settings.storageProvider !== "local_folder" ? (
+                <ReauthBanner provider={settings.storageProvider} onConnected={auth.setStatus} />
+              ) : null}
               <MainBanners
                 sync={sync}
                 actionError={syncAction.error}

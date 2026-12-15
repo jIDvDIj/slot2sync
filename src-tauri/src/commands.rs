@@ -307,6 +307,7 @@ async fn connect_local_folder_impl(
     let status = AuthStatus {
         connected: true,
         email: None,
+        needs_reauth: false,
     };
     Ok(status)
 }
@@ -330,6 +331,7 @@ async fn get_auth_status_impl(state: &State<'_, AppState>) -> AppResult<AuthStat
                 cfg!(desktop) && path.as_deref().is_some_and(|p| PathBuf::from(p).is_dir());
             Ok(AuthStatus {
                 connected,
+                needs_reauth: false,
                 email: None,
             })
         }

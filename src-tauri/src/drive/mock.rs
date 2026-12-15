@@ -50,6 +50,8 @@ pub struct MockDrive {
     pub upload_new_calls: AtomicU32,
     fail_next_batch: AtomicBool,
     fail_downloads: AtomicBool,
+    reject_credentials: AtomicBool,
+    pub list_tree_calls: AtomicU32,
     /// Gancho disparado no início de cada `download`, para o teste injetar um
     /// efeito colateral no meio do plano (ex.: cancelar o desligamento).
     #[allow(clippy::type_complexity)]
@@ -59,6 +61,11 @@ pub struct MockDrive {
 impl MockDrive {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Makes every `list_tree` fail as if the refresh token had been revoked.
+    pub fn reject_credentials(&self) {
+        self.reject_credentials.store(true, Ordering::SeqCst);
     }
 
     /// Faz o PRÓXIMO `upload_batch` falhar (uma vez) — exercita o fallback
@@ -263,6 +270,10 @@ impl RemoteProvider for MockDrive {
     }
 
     async fn list_tree(&self, folder_id: &str) -> AppResult<Vec<RemoteFile>> {
+        self.list_tree_calls.fetch_add(1, Ordering::SeqCst);
+        if self.reject_credentials.load(Ordering::SeqCst) {
+            return Err(AppError::ReauthRequired("invalid_grant".into()));
+        }
         let state = self.state.lock().unwrap();
         // Caminho de cada pasta até `folder_id` (None = fora da subárvore).
         fn rel_prefix(

@@ -25,5 +25,9 @@ export const auth = {
   account: {
     connected: "Connected",
     disconnect: "Disconnect",
+    reauthTitle: "Sign in again to keep syncing",
+    reauthBody:
+      "{{provider}} no longer accepts the saved sign-in. Syncing is paused until you sign in.",
+    signIn: "Sign In",
   },
 } as const;
