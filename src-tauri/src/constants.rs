@@ -155,6 +155,8 @@ pub const SETTING_TRIGGER_EMULATOR_STOP: &str = "trigger_emulator_stop";
 
 /// Nível de notificações nativas: all | errors_only | none (default: all).
 pub const SETTING_NOTIFICATION_LEVEL: &str = "notification_level";
+/// Set once the Android notification permission has been requested unprompted.
+pub const SETTING_NOTIFICATION_PERMISSION_ASKED: &str = "notification_permission_asked";
 
 /// Dias de retenção dos backups locais (0 = manter para sempre).
 pub const SETTING_BACKUP_RETENTION_DAYS: &str = "backup_retention_days";
