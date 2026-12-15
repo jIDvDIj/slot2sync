@@ -489,7 +489,45 @@ pub async fn refresh_access_token(
     if let Some(secret) = config.client_secret.as_deref() {
         form.push(("client_secret", secret));
     }
-    post_token_at(http, &config.token_endpoint, &form).await
+    match request_token(http, &config.token_endpoint, &form).await? {
+        Ok(tokens) => Ok(tokens),
+        Err((status, body)) if rejects_credentials(status, &body) => Err(AppError::ReauthRequired(
+            format!("token endpoint returned {status}: {body}"),
+        )),
+        Err((status, body)) => Err(token_endpoint_error(status, &body)),
+    }
+}
+
+fn rejects_credentials(status: reqwest::StatusCode, body: &str) -> bool {
+    #[derive(Deserialize)]
+    struct TokenError {
+        error: String,
+    }
+    status == reqwest::StatusCode::UNAUTHORIZED
+        || serde_json::from_str::<TokenError>(body).is_ok_and(|e| {
+            matches!(
+                e.error.as_str(),
+                "invalid_grant" | "invalid_client" | "unauthorized_client"
+            )
+        })
+}
+
+fn token_endpoint_error(status: reqwest::StatusCode, body: &str) -> AppError {
+    AppError::Auth(format!("token endpoint retornou {status}: {body}"))
+}
+
+/// The inner `Err` is a non-success HTTP answer, left for the caller to classify.
+async fn request_token(
+    http: &reqwest::Client,
+    endpoint: &str,
+    form: &[(&str, &str)],
+) -> AppResult<Result<TokenResponse, (reqwest::StatusCode, String)>> {
+    let response = http.post(endpoint).form(form).send().await?;
+    if !response.status().is_success() {
+        let status = response.status();
+        return Ok(Err((status, response.text().await.unwrap_or_default())));
+    }
+    Ok(Ok(response.json::<TokenResponse>().await?))
 }
 
 async fn post_token_at(
@@ -497,15 +535,9 @@ async fn post_token_at(
     endpoint: &str,
     form: &[(&str, &str)],
 ) -> AppResult<TokenResponse> {
-    let response = http.post(endpoint).form(form).send().await?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(AppError::Auth(format!(
-            "token endpoint retornou {status}: {body}"
-        )));
-    }
-    Ok(response.json::<TokenResponse>().await?)
+    request_token(http, endpoint, form)
+        .await?
+        .map_err(|(status, body)| token_endpoint_error(status, &body))
 }
 
 const DROPBOX_ACCOUNT_ENDPOINT: &str = "https://api.dropboxapi.com/2/users/get_current_account";
@@ -1152,7 +1184,39 @@ mod tests {
                 .await
                 .unwrap_err();
 
-            assert!(matches!(err, AppError::Auth(msg) if msg.contains("401")));
+            assert!(matches!(err, AppError::ReauthRequired(msg) if msg.contains("401")));
+        }
+
+        async fn refresh_error(status: u16, body: &str) -> AppError {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth2/token"))
+                .respond_with(ResponseTemplate::new(status).set_body_string(body))
+                .mount(&server)
+                .await;
+            let config = direct_config(&format!("{}/oauth2/token", server.uri()), None);
+            refresh_access_token(&reqwest::Client::new(), &config, "refresh-xyz")
+                .await
+                .unwrap_err()
+        }
+
+        #[tokio::test]
+        async fn rejected_credentials_require_a_new_sign_in() {
+            for code in ["invalid_grant", "invalid_client", "unauthorized_client"] {
+                let err = refresh_error(400, &format!(r#"{{"error":"{code}"}}"#)).await;
+                assert!(
+                    matches!(err, AppError::ReauthRequired(_)),
+                    "{code}: {err:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn temporary_refresh_failures_do_not_require_a_new_sign_in() {
+            for (status, body) in [(400, r#"{"error":"invalid_request"}"#), (503, "down")] {
+                let err = refresh_error(status, body).await;
+                assert!(matches!(err, AppError::Auth(_)), "{status}: {err:?}");
+            }
         }
 
         #[tokio::test]
