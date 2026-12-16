@@ -32,6 +32,9 @@ interface SyncSettingsProps {
   isMobile: boolean;
 }
 
+/** Phones cannot watch other apps, so the emulator triggers would do nothing there. */
+const MOBILE_TRIGGERS: ReadonlySet<keyof TriggerSettings> = new Set(["startup"]);
+
 export function SyncSettings({ settings, onSaved, isMobile }: SyncSettingsProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -61,20 +64,22 @@ export function SyncSettings({ settings, onSaved, isMobile }: SyncSettingsProps)
           triggerError ? <InlineStatus tone="danger">{triggerError}</InlineStatus> : undefined
         }
       >
-        {TRIGGERS.map(({ key, labelKey }) => (
-          <FormRow
-            key={key}
-            label={t(labelKey)}
-            htmlFor={`${baseId}-${key}`}
-            control={
-              <Switch
-                id={`${baseId}-${key}`}
-                checked={triggers[key]}
-                onCheckedChange={(enabled) => void toggleTrigger(key, enabled)}
-              />
-            }
-          />
-        ))}
+        {TRIGGERS.filter(({ key }) => !isMobile || MOBILE_TRIGGERS.has(key)).map(
+          ({ key, labelKey }) => (
+            <FormRow
+              key={key}
+              label={t(labelKey)}
+              htmlFor={`${baseId}-${key}`}
+              control={
+                <Switch
+                  id={`${baseId}-${key}`}
+                  checked={triggers[key]}
+                  onCheckedChange={(enabled) => void toggleTrigger(key, enabled)}
+                />
+              }
+            />
+          ),
+        )}
       </FormSection>
 
       {!isMobile ? (

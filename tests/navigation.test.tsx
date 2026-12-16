@@ -158,3 +158,21 @@ describe("leaner screens", () => {
     expect(document.querySelectorAll(".conflicts-bulk button").length).toBeGreaterThan(1);
   });
 });
+
+describe("automatic sync settings", () => {
+  const switches = () => document.querySelectorAll(".settings-panel [role='switch']").length;
+
+  it("offers only the startup trigger on a phone", async () => {
+    await open({ mobile: true });
+    await click(".tab-bar-item", 2);
+    await click(".settings-list button", 1);
+    expect(switches()).toBe(1);
+  });
+
+  it("offers the emulator triggers on desktop", async () => {
+    await open({ mobile: false });
+    await click(".sidebar-item", document.querySelectorAll(".sidebar-item").length - 1);
+    await click(".settings-sections .segmented-option", 1);
+    expect(switches()).toBe(3);
+  });
+});
