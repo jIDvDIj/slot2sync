@@ -13,8 +13,8 @@ export const library = {
     remote: "Remote",
     filesSize_one: "{{count}} file · {{size}}",
     filesSize_other: "{{count}} files · {{size}}",
-    outOfDate_one: "{{count}} file out of date",
-    outOfDate_other: "{{count}} files out of date",
+    outOfDate_one: "{{count}} file to sync",
+    outOfDate_other: "{{count}} files to sync",
     syncedWhen: "Synced {{when}}",
     neverSynced: "Never synced",
     games_one: "{{count}} game",
@@ -25,8 +25,6 @@ export const library = {
   },
   addEmulator: {
     title: "Add Emulator",
-    description:
-      "Pick an emulator found on this computer, or choose the folder where it keeps its data.",
     foundTitle: "Found on This Computer",
     searching: "Looking for installed emulators…",
     noneFound: "No new emulators found",
@@ -38,8 +36,7 @@ export const library = {
     add: "Add",
     added: "Added",
     folderTitle: "Choose a Folder",
-    folderHint:
-      "For portable installs or emulators not listed above, choose the emulator's root folder.",
+    folderHint: "For portable or unlisted emulators.",
     folderHintMobile:
       "Grant access to the folder where the emulator keeps its saves (for example, PSP/ for PPSSPP).",
     noFolder: "No folder selected",
@@ -48,8 +45,7 @@ export const library = {
     pickRootTitle: "Choose the emulator's root folder",
     pickSubTitle: "Choose a folder inside the root folder",
     detectedHere: "Recognized in this folder",
-    manualIntro:
-      "No emulator was recognized in this folder. Enter its details; every folder must be inside the root folder.",
+    manualIntro: "Emulator not recognized. Enter its details.",
     nameLabel: "Name",
     namePlaceholder: "For example, Dolphin",
     ignoreLabel: "Ignore Patterns",

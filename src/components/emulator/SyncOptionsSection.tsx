@@ -13,12 +13,11 @@ import "./Emulator.css";
 // "config" is left out on purpose: the backend keeps it permanently disabled
 // and the UI must not be able to turn it back on.
 const CATEGORY_ROWS = [
-  { key: "saves", labelKey: "options.saves", hintKey: "options.savesHint" },
-  { key: "savestates", labelKey: "options.savestates", hintKey: "options.savestatesHint" },
+  { key: "saves", labelKey: "options.saves" },
+  { key: "savestates", labelKey: "options.savestates" },
 ] as const satisfies readonly {
   key: keyof SyncCategories;
   labelKey: string;
-  hintKey: string;
 }[];
 
 function parsePatterns(text: string): string[] {
@@ -88,18 +87,13 @@ export function SyncOptionsSection({
   };
 
   return (
-    <FormSection
-      title={t("options.heading")}
-      description={t("options.description")}
-      footer={allOff ? t("options.allOff") : undefined}
-    >
-      {CATEGORY_ROWS.map(({ key, labelKey, hintKey }) => {
+    <FormSection title={t("options.heading")} footer={allOff ? t("options.allOff") : undefined}>
+      {CATEGORY_ROWS.map(({ key, labelKey }) => {
         const id = `${idPrefix}-${key}`;
         return (
           <FormRow
             key={key}
             label={t(labelKey)}
-            description={t(hintKey)}
             htmlFor={id}
             control={
               <Switch

@@ -12,22 +12,18 @@ const TRIGGERS = [
   {
     key: "startup",
     labelKey: "settings.autoSync.startupLabel",
-    descriptionKey: "settings.autoSync.startupDescription",
   },
   {
     key: "emulatorStart",
     labelKey: "settings.autoSync.emulatorStartLabel",
-    descriptionKey: "settings.autoSync.emulatorStartDescription",
   },
   {
     key: "emulatorStop",
     labelKey: "settings.autoSync.emulatorStopLabel",
-    descriptionKey: "settings.autoSync.emulatorStopDescription",
   },
 ] as const satisfies readonly {
   key: keyof TriggerSettings;
   labelKey: string;
-  descriptionKey: string;
 }[];
 
 interface SyncSettingsProps {
@@ -62,18 +58,13 @@ export function SyncSettings({ settings, onSaved, isMobile }: SyncSettingsProps)
       <FormSection
         title={t("settings.autoSync.title")}
         footer={
-          triggerError ? (
-            <InlineStatus tone="danger">{triggerError}</InlineStatus>
-          ) : (
-            t("settings.autoSync.footer")
-          )
+          triggerError ? <InlineStatus tone="danger">{triggerError}</InlineStatus> : undefined
         }
       >
-        {TRIGGERS.map(({ key, labelKey, descriptionKey }) => (
+        {TRIGGERS.map(({ key, labelKey }) => (
           <FormRow
             key={key}
             label={t(labelKey)}
-            description={t(descriptionKey)}
             htmlFor={`${baseId}-${key}`}
             control={
               <Switch

@@ -49,7 +49,6 @@ export function GeneralSettings({
       <FormSection title={t("settings.interface.title")}>
         <FormRow
           label={t("settings.interface.appearanceLabel")}
-          description={t("settings.interface.appearanceDescription")}
           control={
             <SegmentedControl
               aria-label={t("settings.interface.appearanceLabel")}
@@ -85,7 +84,6 @@ export function GeneralSettings({
       <FormSection title={t("settings.device.title")}>
         <TextSettingRow
           label={t("settings.device.nameLabel")}
-          description={t("settings.device.nameDescription")}
           value={settings.deviceName ?? ""}
           placeholder={t("settings.device.namePlaceholder")}
           maxLength={60}

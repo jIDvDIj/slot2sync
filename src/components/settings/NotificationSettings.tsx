@@ -11,22 +11,18 @@ const OPTIONS = [
   {
     value: "all",
     labelKey: "settings.notifications.all",
-    descriptionKey: "settings.notifications.allDescription",
   },
   {
     value: "errors_only",
     labelKey: "settings.notifications.errorsOnly",
-    descriptionKey: "settings.notifications.errorsOnlyDescription",
   },
   {
     value: "none",
     labelKey: "settings.notifications.none",
-    descriptionKey: "settings.notifications.noneDescription",
   },
 ] as const satisfies readonly {
   value: NotificationLevel;
   labelKey: string;
-  descriptionKey: string;
 }[];
 
 interface NotificationSettingsProps {
@@ -72,16 +68,10 @@ export function NotificationSettings({ settings, onSaved }: NotificationSettings
   return (
     <FormSection
       title={t("settings.notifications.title")}
-      footer={
-        error ? (
-          <InlineStatus tone="danger">{error}</InlineStatus>
-        ) : (
-          t("settings.notifications.footer")
-        )
-      }
+      footer={error ? <InlineStatus tone="danger">{error}</InlineStatus> : undefined}
     >
       <div role="radiogroup" aria-label={t("settings.notifications.levelLabel")}>
-        {OPTIONS.map(({ value, labelKey, descriptionKey }, position) => {
+        {OPTIONS.map(({ value, labelKey }, position) => {
           const checked = level === value;
           return (
             <button
@@ -100,7 +90,6 @@ export function NotificationSettings({ settings, onSaved }: NotificationSettings
               <span className="form-row-main">
                 <span className="form-row-text">
                   <span className="form-row-label">{t(labelKey)}</span>
-                  <span className="form-row-description">{t(descriptionKey)}</span>
                 </span>
                 <Icon name="check" size={16} className="choice-row-check" />
               </span>

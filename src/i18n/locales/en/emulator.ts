@@ -19,8 +19,7 @@ export const emulators = {
   conflict: {
     bannerTitle_one: "A file changed in two places",
     bannerTitle_other: "{{count}} files changed in two places",
-    bannerBody:
-      "Syncing {{emulator}} is paused until you choose which version to keep. The version you replace, local or remote, is kept as a backup on this device.",
+    bannerBody: "Sync is paused until you choose a version.",
     resolve: "Resolve Conflicts",
     thisDevice: "This Device",
     remote: "Remote Storage",
@@ -37,8 +36,6 @@ export const emulators = {
     allEmulators: "All emulators",
     loading: "Loading conflicts",
     emptyTitle: "No Conflicts",
-    emptyMessage:
-      "When a file changes on this device and in remote storage after the last sync, it shows up here so you can choose which version to keep.",
     groupCount_one: "{{count}} conflict",
     groupCount_other: "{{count}} conflicts",
     choiceLabel: "Version of {{file}} to keep",
@@ -55,12 +52,12 @@ export const emulators = {
     doneSelecting: "Done",
     selectFile: "Select {{file}}",
     selectAll: "Select all",
-    bulkRemote: "Get All from Remote",
-    bulkRemoteSelected_one: "Get the Selected One from Remote",
-    bulkRemoteSelected_other: "Get the {{count}} Selected from Remote",
-    bulkLocal: "Keep All from This Device",
-    bulkLocalSelected_one: "Keep the Selected One from This Device",
-    bulkLocalSelected_other: "Keep the {{count}} Selected from This Device",
+    bulkRemote: "Use Remote",
+    bulkRemoteSelected_one: "Use Remote ({{count}})",
+    bulkRemoteSelected_other: "Use Remote ({{count}})",
+    bulkLocal: "Use This Device",
+    bulkLocalSelected_one: "Use This Device ({{count}})",
+    bulkLocalSelected_other: "Use This Device ({{count}})",
     clearChoices: "Clear Choices",
     filledRemote_one: "{{count}} conflict set to get the remote version",
     filledRemote_other: "{{count}} conflicts set to get the remote version",
@@ -76,8 +73,7 @@ export const emulators = {
     confirmRemote_other: "{{count}} get the remote version.",
     confirmLocal_one: "{{count}} keeps this device's version and uploads it.",
     confirmLocal_other: "{{count}} keep this device's version and upload it.",
-    confirmBackup:
-      "The version replaced in each file, local or remote, is kept as a backup on this device.",
+    confirmBackup: "Replaced versions are backed up on this device.",
     confirm: "Apply",
     applying: "Applying {{completed}} of {{total}}",
     resultAll_one: "{{count}} conflict resolved",
@@ -98,8 +94,7 @@ export const emulators = {
   },
   pending: {
     heading: "Pending Transfers",
-    description:
-      "These files couldn't be transferred because of a network problem or because the file was in use. They are retried on every sync.",
+    description: "Retried on every sync.",
     upload: "Upload",
     download: "Download",
     attempts_one: "{{count}} attempt",
@@ -113,11 +108,8 @@ export const emulators = {
   },
   options: {
     heading: "What Syncs",
-    description: "Choose what Slot2Sync keeps in sync for this emulator.",
     saves: "Saves",
-    savesHint: "In-game save files and memory cards",
     savestates: "Savestates",
-    savestatesHint: "Snapshots created by the emulator",
     allOff: "Nothing syncs for this emulator while both are off.",
     ignoreLabel: "Ignore Patterns",
     ignoreHint:
@@ -137,12 +129,9 @@ export const emulators = {
   },
   remove: {
     heading: "Remove Emulator",
-    description:
-      "Stops syncing this emulator. Files on this device and in remote storage are kept.",
     button: "Remove from Sync",
     confirmTitle: "Remove {{emulator}} from sync?",
-    confirmMessage:
-      "Slot2Sync will stop syncing this emulator. No files are deleted on this device or in remote storage, and you can add it again at any time.",
+    confirmMessage: "No files are deleted.",
     confirm: "Remove",
   },
   categories: {

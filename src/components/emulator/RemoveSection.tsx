@@ -36,7 +36,6 @@ export function RemoveSection({ name, onRemove }: RemoveSectionProps) {
       <FormRow
         icon="trash"
         label={t("remove.heading")}
-        description={t("remove.description")}
         control={
           <Button variant="destructive" onClick={() => setConfirming(true)}>
             {t("remove.button")}

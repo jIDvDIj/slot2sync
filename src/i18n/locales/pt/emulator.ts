@@ -22,8 +22,7 @@ export const emulators: Localized<typeof EmulatorsEn> = {
   conflict: {
     bannerTitle_one: "Um arquivo mudou em dois lugares",
     bannerTitle_other: "{{count}} arquivos mudaram em dois lugares",
-    bannerBody:
-      "A sincronização de {{emulator}} está pausada até você escolher qual versão manter. A versão substituída, local ou remota, fica guardada como backup neste dispositivo.",
+    bannerBody: "Sincronização pausada até você escolher uma versão.",
     resolve: "Resolver conflitos",
     thisDevice: "Este dispositivo",
     remote: "Armazenamento remoto",
@@ -40,8 +39,6 @@ export const emulators: Localized<typeof EmulatorsEn> = {
     allEmulators: "Todos os emuladores",
     loading: "Carregando conflitos",
     emptyTitle: "Nenhum conflito",
-    emptyMessage:
-      "Quando um arquivo muda neste dispositivo e no armazenamento remoto depois da última sincronização, ele aparece aqui para você escolher qual versão manter.",
     groupCount_one: "{{count}} conflito",
     groupCount_other: "{{count}} conflitos",
     choiceLabel: "Versão de {{file}} a manter",
@@ -58,12 +55,12 @@ export const emulators: Localized<typeof EmulatorsEn> = {
     doneSelecting: "Concluir",
     selectFile: "Selecionar {{file}}",
     selectAll: "Selecionar todos",
-    bulkRemote: "Receber todos do remoto",
-    bulkRemoteSelected_one: "Receber o selecionado do remoto",
-    bulkRemoteSelected_other: "Receber os {{count}} selecionados do remoto",
-    bulkLocal: "Manter todos deste dispositivo",
-    bulkLocalSelected_one: "Manter o selecionado deste dispositivo",
-    bulkLocalSelected_other: "Manter os {{count}} selecionados deste dispositivo",
+    bulkRemote: "Usar remoto",
+    bulkRemoteSelected_one: "Usar remoto ({{count}})",
+    bulkRemoteSelected_other: "Usar remoto ({{count}})",
+    bulkLocal: "Usar este dispositivo",
+    bulkLocalSelected_one: "Usar este dispositivo ({{count}})",
+    bulkLocalSelected_other: "Usar este dispositivo ({{count}})",
     clearChoices: "Limpar escolhas",
     filledRemote_one: "{{count}} conflito marcado para receber a versão do remoto",
     filledRemote_other: "{{count}} conflitos marcados para receber a versão do remoto",
@@ -79,8 +76,7 @@ export const emulators: Localized<typeof EmulatorsEn> = {
     confirmRemote_other: "{{count}} recebem a versão do remoto.",
     confirmLocal_one: "{{count}} mantém a versão deste dispositivo e a envia ao remoto.",
     confirmLocal_other: "{{count}} mantêm a versão deste dispositivo e a enviam ao remoto.",
-    confirmBackup:
-      "A versão substituída de cada arquivo, local ou remota, fica guardada como backup neste dispositivo.",
+    confirmBackup: "As versões substituídas ficam em backup neste dispositivo.",
     confirm: "Aplicar",
     applying: "Aplicando {{completed}} de {{total}}",
     resultAll_one: "{{count}} conflito resolvido",
@@ -102,8 +98,7 @@ export const emulators: Localized<typeof EmulatorsEn> = {
   },
   pending: {
     heading: "Transferências pendentes",
-    description:
-      "Estes arquivos não puderam ser transferidos por um problema de rede ou porque estavam em uso. Eles são retentados a cada sincronização.",
+    description: "Nova tentativa a cada sincronização.",
     upload: "Envio",
     download: "Download",
     attempts_one: "{{count}} tentativa",
@@ -117,11 +112,8 @@ export const emulators: Localized<typeof EmulatorsEn> = {
   },
   options: {
     heading: "O que sincroniza",
-    description: "Escolha o que o Slot2Sync mantém sincronizado para este emulador.",
     saves: "Saves",
-    savesHint: "Arquivos de save dos jogos e memory cards",
     savestates: "Savestates",
-    savestatesHint: "Estados salvos criados pelo emulador",
     allOff: "Nada deste emulador sincroniza enquanto as duas opções estiverem desligadas.",
     ignoreLabel: "Padrões a ignorar",
     ignoreHint:
@@ -141,12 +133,9 @@ export const emulators: Localized<typeof EmulatorsEn> = {
   },
   remove: {
     heading: "Remover emulador",
-    description:
-      "Para de sincronizar este emulador. Os arquivos neste dispositivo e no armazenamento remoto são mantidos.",
     button: "Remover da sincronização",
     confirmTitle: "Remover {{emulator}} da sincronização?",
-    confirmMessage:
-      "O Slot2Sync vai parar de sincronizar este emulador. Nenhum arquivo é apagado neste dispositivo nem no armazenamento remoto, e você pode adicioná-lo de novo quando quiser.",
+    confirmMessage: "Nenhum arquivo é apagado.",
     confirm: "Remover",
   },
   categories: {

@@ -14,7 +14,6 @@ export const settings: Localized<typeof SettingsEn> = {
     interface: {
       title: "Interface",
       appearanceLabel: "Aparência",
-      appearanceDescription: "Siga a configuração do sistema ou use sempre o mesmo visual.",
       system: "Sistema",
       light: "Claro",
       dark: "Escuro",
@@ -23,8 +22,6 @@ export const settings: Localized<typeof SettingsEn> = {
     device: {
       title: "Este dispositivo",
       nameLabel: "Nome do dispositivo",
-      nameDescription:
-        "Identifica este computador nos metadados de sincronização. Alterar não desconecta você.",
       namePlaceholder: "Por exemplo, PC Gamer",
       nameEmpty: "Informe um nome para o dispositivo.",
       startupLabel: "Abrir ao iniciar o sistema",
@@ -32,20 +29,14 @@ export const settings: Localized<typeof SettingsEn> = {
     },
     autoSync: {
       title: "Sincronização automática",
-      footer:
-        "“Sincronizar agora” continua disponível mesmo com todas as opções automáticas desligadas.",
       startupLabel: "Quando o Slot2Sync abrir",
-      startupDescription: "Sincroniza tudo assim que o app inicia.",
       emulatorStartLabel: "Antes de um emulador abrir",
-      emulatorStartDescription: "Baixa os saves mais recentes para o jogo começar com eles.",
       emulatorStopLabel: "Depois que um emulador fechar",
-      emulatorStopDescription: "Envia os saves da sessão que acabou.",
     },
     scan: {
       title: "Verificação periódica",
       label: "Verificar a cada",
-      description:
-        "Roda uma sincronização completa em segundo plano para pegar mudanças que os outros gatilhos perderam. Nunca roda com um emulador aberto.",
+      description: "Pausada com um emulador aberto.",
       off: "Use 0 para desligar.",
       unit: "min",
       range: "Informe um número inteiro de 0 a 1440.",
@@ -61,30 +52,19 @@ export const settings: Localized<typeof SettingsEn> = {
     },
     notifications: {
       title: "Notificações do sistema",
-      footer:
-        "Sincronizações automáticas podem rodar com frequência. Escolha quanto disso chega à central de notificações.",
       levelLabel: "Nível de notificações",
       all: "Tudo",
-      allDescription: "Resultados de sincronização, erros e emuladores detectados.",
       errorsOnly: "Apenas erros",
-      errorsOnlyDescription: "Só quando algo precisa da sua atenção.",
       none: "Nenhuma",
-      noneDescription: "O Slot2Sync fica em silêncio. Problemas continuam aparecendo em Atividade.",
     },
     provider: {
       title: "Armazenamento remoto",
       label: "Provedor",
       none: "Não conectado",
-      change: "Trocar provedor",
-      confirmTitle: "Trocar o provedor de armazenamento?",
-      confirmMessage:
-        "Você volta para a tela de login para escolher outro provedor. Nenhum arquivo é apagado neste dispositivo nem no armazenamento remoto.",
-      confirm: "Trocar provedor",
     },
     backups: {
       title: "Backups",
-      footer:
-        "O Slot2Sync guarda uma cópia do arquivo local antes de sobrescrevê-lo, por exemplo quando a versão remota vence um primeiro sync ou um conflito. Nada é apagado.",
+      footer: "Arquivos locais ganham backup antes de serem substituídos.",
       retentionLabel: "Manter backups por",
       retentionDescription:
         "Backups mais antigos são removidos quando o app inicia. 0 mantém para sempre.",
@@ -101,8 +81,7 @@ export const settings: Localized<typeof SettingsEn> = {
     },
     diagnostics: {
       title: "Diagnóstico",
-      footer:
-        "O arquivo de diagnóstico reúne configurações, estado da sincronização e o final do log de hoje para um relato de bug. Credenciais nunca saem deste dispositivo.",
+      footer: "Para relatar bugs. Não inclui credenciais.",
       exportLabel: "Arquivo de diagnóstico",
       export: "Exportar diagnóstico",
       exporting: "Exportando",
