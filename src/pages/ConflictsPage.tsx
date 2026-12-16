@@ -12,6 +12,7 @@ import { InlineStatus, Select } from "../components/ui/Form";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ProgressBar } from "../components/ui/ProgressBar";
 import { Spinner } from "../components/ui/Spinner";
+import { useBackStep } from "../hooks/useBackStep";
 import { useNow } from "../hooks/useNow";
 import { usePlatform } from "../hooks/usePlatform";
 import { useErrorMessage } from "../lib/errors";
@@ -73,6 +74,7 @@ export function ConflictsPage({
   const [failedKeys, setFailedKeys] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  useBackStep(touchLayout && selecting, () => setSelecting(false));
   const resultRef = useRef<HTMLDivElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
 

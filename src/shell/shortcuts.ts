@@ -6,4 +6,5 @@ export const SHORTCUTS = {
   addEmulator: { key: "n", mod: true },
   overview: { key: "1", mod: true },
   activity: { key: "2", mod: true },
+  back: { key: "ArrowLeft", alt: true },
 } as const satisfies Record<string, Shortcut>;
