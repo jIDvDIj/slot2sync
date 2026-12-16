@@ -139,8 +139,14 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   android:
-    if: false
-    needs: version
+    # Runs after the desktop builds so only one job creates the GitHub release.
+    # A failed desktop platform does not block the APK.
+    needs: [version, release]
+    if: ${{ !cancelled() && needs.version.result == 'success' }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -244,7 +250,7 @@ jobs:
         env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
           SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID }}
-        run: npm run tauri android build -- --target aarch64 --config "$RUNNER_TEMP/deep-link.json"
+        run: npm run tauri android build -- --apk --target aarch64 --config "$RUNNER_TEMP/deep-link.json"
 
       - name: Verify the APK signature
         run: |
@@ -252,20 +258,31 @@ jobs:
           "$apksigner" verify --print-certs \
             src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
 
+      # The "universal" output only carries the aarch64 library built above.
+      - name: Name the APK after the version and ABI
+        env:
+          APK: Slot2Sync_${{ needs.version.outputs.version }}_aarch64.apk
+        run: |
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$APK"
+          echo "APK_PATH=$APK" >> "$GITHUB_ENV"
+
       - name: Remover keystore
         if: always()
         run: rm -f slot2sync.jks src-tauri/gen/android/keystore.properties
 
-      - name: Upload APK e AAB para a release
+      - name: Upload the APK to the release
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           tag_name: ${{ needs.version.outputs.tag }}
-          body: ${{ needs.version.outputs.release_body }}
-          files: |
-            src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
-            src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          files: ${{ env.APK_PATH }}
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Attest the APK build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ env.APK_PATH }}
 
   release:
     needs: version
@@ -434,7 +451,9 @@ jobs:
 
   # One SHA256SUMS for every installer, for users who do not verify attestations.
   checksums:
-    needs: [version, release]
+    needs: [version, release, android]
+    # A failed APK build must not leave the desktop installers without checksums.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
