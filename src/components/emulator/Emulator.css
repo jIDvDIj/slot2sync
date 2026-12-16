@@ -134,9 +134,6 @@
 .summary-tile-detail {
   font-size: var(--text-callout);
   color: var(--color-label-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Rows shared by pending ops and games */
