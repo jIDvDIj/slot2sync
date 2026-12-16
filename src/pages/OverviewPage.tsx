@@ -61,17 +61,7 @@ export function OverviewPage({
   return (
     <div className="overview">
       <div>
-        <PageHeader
-          title={t("nav.overview")}
-          subtitle={subtitle}
-          accessory={
-            emulators.length > 0 ? (
-              <Button variant="bordered" icon="plus" onClick={onAddEmulator}>
-                {t("nav.addEmulator")}
-              </Button>
-            ) : null
-          }
-        />
+        <PageHeader title={t("nav.overview")} subtitle={subtitle} />
         <div className="overview-banners">
           {attentionCount > 0 ? (
             <Banner

@@ -9,6 +9,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useBackStep } from "../../hooks/useBackStep";
+
 import { Button } from "./Button";
 
 import "./Dialog.css";
@@ -53,6 +55,10 @@ export function Dialog({
   const descriptionId = useId();
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
+  // A dialog that cannot be dismissed still takes the "back", so the screen stays put.
+  useBackStep(open, () => {
+    if (dismissible) onClose();
+  });
 
   useEffect(() => {
     const dialog = ref.current;

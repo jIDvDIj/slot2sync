@@ -7,6 +7,7 @@ export interface Shortcut {
   /** Command on macOS, Control elsewhere. */
   mod?: boolean;
   shift?: boolean;
+  alt?: boolean;
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -20,13 +21,13 @@ export function useShortcut(shortcut: Shortcut, handler: () => void, enabled = t
     handlerRef.current = handler;
   });
 
-  const { key, mod = false, shift = false } = shortcut;
+  const { key, mod = false, shift = false, alt = false } = shortcut;
 
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const modPressed = isMacLike() ? event.metaKey : event.ctrlKey;
-      if (modPressed !== mod || event.shiftKey !== shift || event.altKey) return;
+      if (modPressed !== mod || event.shiftKey !== shift || event.altKey !== alt) return;
       if (event.key.toLowerCase() !== key.toLowerCase()) return;
       if (!mod && isEditable(event.target)) return;
       // Window-level shortcuts must not act on the page hidden behind a modal.
@@ -36,7 +37,7 @@ export function useShortcut(shortcut: Shortcut, handler: () => void, enabled = t
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [key, mod, shift, enabled]);
+  }, [key, mod, shift, alt, enabled]);
 }
 
 /** Human label for tooltips: "⌘R" on macOS, "Ctrl+R" elsewhere. */

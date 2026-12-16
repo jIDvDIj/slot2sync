@@ -42,6 +42,15 @@ async function open(connected: boolean, mobile: boolean) {
   await settle();
 }
 
+/** Unmounts and waits for the listeners to unregister while the mocked backend is still there. */
+async function close() {
+  root?.unmount();
+  root = null;
+  await settle();
+  document.body.innerHTML = "";
+  clearMocks();
+}
+
 async function closeDialog() {
   await click("dialog[open] .dialog-close, dialog[open] .dialog-footer button");
   await new Promise((resolve) => setTimeout(resolve, 400));
@@ -94,12 +103,9 @@ async function walk(compact: boolean): Promise<string[]> {
   return report;
 }
 
-afterEach(() => {
-  root?.unmount();
-  root = null;
-  document.body.innerHTML = "";
+afterEach(async () => {
+  await close();
   localStorage.clear();
-  clearMocks();
 });
 
 describe.each(["en", "pt", "zz"])("no horizontal overflow in %s", (language) => {
@@ -111,9 +117,7 @@ describe.each(["en", "pt", "zz"])("no horizontal overflow in %s", (language) => 
     await open(false, mobile);
     const login: string[] = [];
     check("login", login);
-    root?.unmount();
-    document.body.innerHTML = "";
-    clearMocks();
+    await close();
 
     await open(true, mobile);
     const report = [...login, ...(await walk(width < 700))];

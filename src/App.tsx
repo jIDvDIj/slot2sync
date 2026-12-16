@@ -8,6 +8,7 @@ import { Spinner } from "./components/ui/Spinner";
 import { useAppearance } from "./hooks/useAppearance";
 import { useAppPanic } from "./hooks/useAppPanic";
 import { useAuth } from "./hooks/useAuth";
+import { useSystemBack } from "./hooks/useSystemBack";
 import { useConflicts } from "./hooks/useConflicts";
 import { useEmulators } from "./hooks/useEmulators";
 import { useMediaQuery } from "./hooks/useMediaQuery";
@@ -17,7 +18,7 @@ import { useShortcut } from "./hooks/useShortcut";
 import { useSyncedGames } from "./hooks/useSyncedGames";
 import { useSyncEvents } from "./hooks/useSyncEvents";
 import { useUpdate } from "./hooks/useUpdate";
-import { routeKey, type LeaveGuard, type Route } from "./lib/navigation";
+import { openRoute, routeKey, type LeaveGuard, type Route } from "./lib/navigation";
 import { ActivityPage } from "./pages/ActivityPage";
 import { ConflictsPage } from "./pages/ConflictsPage";
 import { EmulatorPage } from "./pages/EmulatorPage";
@@ -63,6 +64,7 @@ function App() {
   if (!auth.connected) {
     return (
       <>
+        <SignedOutBack />
         <div className="floating-banners">
           {banners}
           {update ? (
@@ -94,6 +96,12 @@ function App() {
   );
 }
 
+/** On the sign-in screen only an open dialog can be closed with "back". */
+function SignedOutBack() {
+  useSystemBack();
+  return null;
+}
+
 interface MainScreenProps {
   auth: ReturnType<typeof useAuth>;
   settings: ReturnType<typeof useSettings>["settings"];
@@ -121,21 +129,31 @@ function MainScreen({
   const syncAction = useSyncAction();
   const compact = useMediaQuery("(max-width: 699px)");
   const [sidebarHidden, setSidebarHidden] = usePersistentFlag("slot2sync.sidebarHidden");
-  const [route, setRoute] = useState<Route>({ name: "overview" });
+  const [stack, setStack] = useState<Route[]>([{ name: "overview" }]);
+  const route = stack[stack.length - 1];
   const [addOpen, setAddOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const leaveGuard = useRef<LeaveGuard | null>(null);
 
-  const navigate = useCallback((next: Route) => {
+  const changeStack = useCallback((change: (current: Route[]) => Route[]) => {
     const go = () => {
-      setRoute(next);
+      setStack(change);
       setScrolled(false);
       scrollRef.current?.scrollTo({ top: 0 });
     };
     if (leaveGuard.current?.(go)) return;
     go();
   }, []);
+
+  const navigate = useCallback(
+    (next: Route) => changeStack((current) => openRoute(current, next)),
+    [changeStack],
+  );
+  const goBack = useCallback(
+    () => changeStack((current) => (current.length > 1 ? current.slice(0, -1) : current)),
+    [changeStack],
+  );
 
   const registerLeaveGuard = useCallback((guard: LeaveGuard | null) => {
     leaveGuard.current = guard;
@@ -153,6 +171,12 @@ function MainScreen({
   const syncing = syncAction.busy || sync.phase === "syncing";
   const issueCount = conflicts.length + pendingOps.filter((op) => op.nextRetryAtMs === null).length;
 
+  const canGoBack = stack.length > 1;
+  const onChildScreen =
+    canGoBack && (activeRoute.name === "emulator" || activeRoute.name === "conflicts");
+
+  useSystemBack(canGoBack ? goBack : undefined);
+  useShortcut(SHORTCUTS.back, goBack, canGoBack);
   useShortcut(SHORTCUTS.sync, () => void syncAction.run());
   useShortcut(SHORTCUTS.settings, () => navigate({ name: "settings" }));
   useShortcut(SHORTCUTS.addEmulator, () => setAddOpen(true));
@@ -273,7 +297,6 @@ function MainScreen({
           provider={settings?.storageProvider ?? null}
           email={auth.status?.email ?? null}
           onAddEmulator={openAddEmulator}
-          onSignOut={() => void auth.disconnect()}
         />
       ) : null}
 
@@ -289,11 +312,7 @@ function MainScreen({
             compact={compact}
             sidebarHidden={sidebarHidden}
             onToggleSidebar={() => setSidebarHidden(!sidebarHidden)}
-            onBack={
-              compact && (activeRoute.name === "emulator" || activeRoute.name === "conflicts")
-                ? () => navigate({ name: "overview" })
-                : undefined
-            }
+            onBack={onChildScreen ? goBack : undefined}
             syncing={syncing}
             progress={sync.progress}
             lastSync={sync.lastSync}
