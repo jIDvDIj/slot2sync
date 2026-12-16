@@ -33,9 +33,9 @@ longo por trás de cada item.
 
 Como o código é construído para sustentar os objetivos acima:
 
-1. **Backend "inteligente", frontend "burro".** Toda a lógica de negócio vive no Rust; o
-   React só dispara comandos (`invoke`) e reage a eventos (`emit`). Evita estado duplicado
-   entre as duas linguagens e mantém a superfície de ataque do frontend mínima.
+1. **Cada lógica onde rende melhor.** Sync, arquivos, tokens e persistência ficam no Rust; a
+   interface faz o que precisar para ser clara e rápida (navegação, estado de tela, formatação,
+   otimizações).
 
 2. **Núcleo agnóstico a emuladores.** O motor de sincronização opera sobre caminhos e
    categorias (`SyncTarget`), nunca sobre nomes de emulador — quem sabe o que é PPSSPP ou
