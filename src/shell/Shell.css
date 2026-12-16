@@ -34,6 +34,7 @@
   width: min(560px, calc(100vw - var(--space-8)));
   transform: translateX(-50%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
 }
 
@@ -50,15 +51,16 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: var(--control-height-small);
-  padding: 0 var(--space-3) 0 var(--space-2);
+  min-height: var(--control-height-small);
+  max-width: 100%;
+  padding: var(--space-0) var(--space-3) var(--space-0) var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--color-accent-soft);
   color: var(--color-accent-text);
   font-size: var(--text-callout);
   font-weight: var(--weight-semibold);
-  white-space: nowrap;
+  text-align: center;
   transition: background-color var(--duration-fast) var(--ease-standard);
   animation: update-notice-enter var(--duration-spring-bouncy) var(--ease-spring-bouncy);
 }
@@ -178,7 +180,6 @@
   background: transparent;
   color: var(--color-label);
   text-align: start;
-  white-space: nowrap;
   transition: background-color var(--duration-instant) var(--ease-standard);
 }
 
@@ -301,7 +302,8 @@
   align-items: center;
   gap: var(--space-2);
   /* Android draws the app behind the status bar. */
-  height: calc(var(--toolbar-height) + env(safe-area-inset-top));
+  flex-wrap: wrap;
+  min-height: calc(var(--toolbar-height) + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) var(--space-4) 0 var(--space-3);
   transition:
     background-color var(--duration-base) var(--ease-standard),
@@ -337,7 +339,6 @@
 .toolbar-meta {
   font-size: var(--text-callout);
   color: var(--color-label-secondary);
-  white-space: nowrap;
 }
 
 .content {
@@ -353,6 +354,7 @@
 
 .banner-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);
   margin-bottom: var(--space-4);
 }
@@ -389,15 +391,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  height: var(--control-height);
-  min-width: 9.5rem;
+  min-height: var(--control-height);
+  min-width: min(9.5rem, 100%);
   padding: 0 var(--space-3) 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--color-accent);
   color: var(--color-on-accent);
   font-weight: var(--weight-semibold);
-  white-space: nowrap;
   justify-content: center;
   transition:
     background-color var(--duration-base) var(--ease-standard),
@@ -407,6 +408,7 @@
 .sync-button[data-compact] {
   min-width: 0;
   width: var(--control-height);
+  height: var(--control-height);
   padding: 0;
 }
 
@@ -567,8 +569,8 @@
   bottom: 0;
   z-index: 10;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  height: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  min-height: calc(var(--tab-bar-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--color-glass);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -582,6 +584,7 @@
   align-content: center;
   gap: 2px;
   border: 0;
+  text-align: center;
   background: transparent;
   color: var(--color-label-secondary);
 }

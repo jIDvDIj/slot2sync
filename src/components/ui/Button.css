@@ -4,15 +4,16 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-1);
-  height: var(--button-height);
+  min-height: var(--button-height);
   min-width: 0;
-  padding: 0 var(--space-3);
+  max-width: 100%;
+  padding: var(--space-0) var(--space-3);
   border: 0;
   border-radius: var(--radius-control);
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
+  line-height: 1.25;
+  text-align: center;
   text-decoration: none;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -21,27 +22,24 @@
     opacity var(--duration-fast) var(--ease-standard);
 }
 
-.button-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .button[data-size="small"] {
   --button-height: var(--control-height-small);
-  padding: 0 var(--space-2);
+  padding: var(--space-0) var(--space-2);
   font-size: var(--text-callout);
   border-radius: calc(var(--radius-control) - 1px);
 }
 
 .button[data-size="large"] {
   --button-height: var(--control-height-large);
-  padding: 0 var(--space-5);
+  padding: var(--space-1) var(--space-5);
   font-size: var(--text-title3);
   border-radius: calc(var(--radius-control) + 2px);
 }
 
 .button[data-icon-only] {
+  flex-shrink: 0;
   width: var(--button-height);
+  height: var(--button-height);
   padding: 0;
 }
 
