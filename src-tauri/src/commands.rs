@@ -150,6 +150,14 @@ async fn activate_provider(
         *guard = auth;
     }
     state.engine.set_remote_provider(Some(remote));
+    let secrets = state.secrets.clone();
+    let forgotten = tauri::async_runtime::spawn_blocking(move || {
+        crate::auth::forget_other_providers(kind, &*secrets)
+    })
+    .await;
+    if !matches!(forgotten, Ok(Ok(()))) {
+        tracing::warn!("could not remove the sign-in of inactive providers");
+    }
     state
         .db
         .with(move |conn| settings::set_storage_provider(conn, kind))

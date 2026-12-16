@@ -39,6 +39,8 @@ const GOOGLE_SCOPE: &str = "openid email https://www.googleapis.com/auth/drive.f
 
 const DROPBOX_AUTH_ENDPOINT: &str = "https://www.dropbox.com/oauth2/authorize";
 const DROPBOX_TOKEN_ENDPOINT: &str = "https://api.dropboxapi.com/oauth2/token";
+const DROPBOX_REVOKE_ENDPOINT: &str = "https://api.dropboxapi.com/2/auth/token/revoke";
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Apps com "Scoped access" no App Console do Dropbox exigem que o token
 /// resultante carregue explicitamente cada escopo de conteúdo — omitir aqui
 /// gera um token só de leitura de conta, sem acesso a arquivo nenhum. A
@@ -110,6 +112,10 @@ pub struct OAuthConfig {
     /// SO devolve como deep link. `None` no desktop, onde o redirect é o
     /// loopback em `127.0.0.1` (ver `authorize_interactive`).
     pub mobile_redirect: Option<String>,
+    /// Endpoint that revokes only this device's sign-in. `None` for Google,
+    /// whose revocation drops the grant of every device, and for Microsoft,
+    /// which has none.
+    pub revoke_endpoint: Option<String>,
     /// Parâmetros extra da URL de autorização que pedem um refresh token —
     /// cada provedor tem sua própria convenção (Google: `access_type=offline`
     /// e `prompt=consent`; Dropbox: `token_access_type=offline`; Microsoft já
@@ -155,6 +161,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::GoogleOidc,
             client_secret,
             mobile_redirect,
+            revoke_endpoint: None,
             extra_auth_params: &[("access_type", "offline"), ("prompt", "consent")],
         })
     }
@@ -175,6 +182,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::DropboxAccount,
             client_secret: None,
             mobile_redirect,
+            revoke_endpoint: Some(DROPBOX_REVOKE_ENDPOINT.to_string()),
             extra_auth_params: &[("token_access_type", "offline")],
         })
     }
@@ -192,6 +200,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::MicrosoftGraph,
             client_secret: None,
             mobile_redirect: embedded_env!("SLOT2SYNC_ONEDRIVE_MOBILE_REDIRECT"),
+            revoke_endpoint: None,
             extra_auth_params: &[],
         })
     }
@@ -341,6 +350,20 @@ async fn wait_for_redirect(
     Err(AppError::Auth(
         "the deep link channel closed before the redirect".into(),
     ))
+}
+
+pub async fn revoke_token(
+    http: &reqwest::Client,
+    endpoint: &str,
+    access_token: &str,
+) -> AppResult<()> {
+    http.post(endpoint)
+        .bearer_auth(access_token)
+        .timeout(REVOKE_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
 }
 
 /// Monta a URL de consentimento OAuth2+PKCE, com os parâmetros extras de cada
@@ -693,6 +716,7 @@ mod tests {
             userinfo: UserinfoStrategy::DropboxAccount,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[("token_access_type", "offline")],
         };
         let url = build_auth_url(
@@ -724,6 +748,7 @@ mod tests {
             userinfo: UserinfoStrategy::GoogleOidc,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[],
         };
         let err = build_auth_url(&config, "http://127.0.0.1:1", "c", "s").unwrap_err();
@@ -897,6 +922,7 @@ mod tests {
             userinfo: UserinfoStrategy::MicrosoftGraph,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[],
         };
         let err = config.require_mobile_redirect().unwrap_err();
@@ -1033,6 +1059,7 @@ mod tests {
                 userinfo: UserinfoStrategy::DropboxAccount,
                 client_secret: client_secret.map(str::to_string),
                 mobile_redirect: None,
+                revoke_endpoint: None,
                 extra_auth_params: &[],
             }
         }
