@@ -58,6 +58,7 @@ const MICROSOFT_SCOPE: &str = "offline_access Files.ReadWrite.AppFolder User.Rea
 
 const LOOPBACK_HOST: &str = "127.0.0.1";
 const AUTH_FLOW_TIMEOUT: Duration = Duration::from_secs(300);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SUCCESS_PAGE: &str = "<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\">\
 <title>Slot2Sync</title><body style=\"font-family:sans-serif;text-align:center;padding-top:4rem\">\
@@ -91,7 +92,12 @@ macro_rules! embedded_env {
     ($key:literal) => {
         option_env!($key)
             .map(str::to_owned)
-            .or_else(|| std::env::var($key).ok())
+            // Release builds only trust what was embedded.
+            .or_else(|| {
+                cfg!(debug_assertions)
+                    .then(|| std::env::var($key).ok())
+                    .flatten()
+            })
     };
 }
 
@@ -273,7 +279,8 @@ pub async fn authorize_interactive(
 
     open::that_detached(auth_url.as_str())
         .map_err(|e| AppError::Auth(format!("não foi possível abrir o navegador: {e}")))?;
-    tracing::info!(port, "aguardando autorização no navegador");
+    tracing::info!("waiting for authorization in the browser");
+    tracing::debug!(port, "loopback listening");
 
     let code = tokio::time::timeout(AUTH_FLOW_TIMEOUT, wait_for_code(&listener, &state))
         .await
@@ -398,11 +405,19 @@ fn build_auth_url(
 /// Aceita conexões no listener até receber o redirect do OAuth (ignorando
 /// requisições alheias, ex.: favicon), valida o `state` e devolve o code.
 async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResult<String> {
+    let mut reading = tokio::task::JoinSet::new();
     loop {
-        let (mut stream, _) = listener.accept().await?;
-        let target = match read_request_target(&mut stream).await {
-            Ok(target) => target,
-            Err(_) => continue,
+        let (mut stream, target) = tokio::select! {
+            accepted = listener.accept() => {
+                let (mut stream, _) = accepted?;
+                reading.spawn(async move {
+                    let read = read_request_target(&mut stream);
+                    let target = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
+                    (stream, target.ok().and_then(Result::ok))
+                });
+                continue;
+            }
+            Some(Ok((stream, Some(target)))) = reading.join_next() => (stream, target),
         };
 
         let Some(params) = parse_redirect_target(&target) else {
@@ -410,17 +425,17 @@ async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResul
             continue;
         };
 
+        // Any local program can reach the port: only this login's state ends it.
+        if params.state.as_deref() != Some(expected_state) {
+            respond(&mut stream, "400 Bad Request", ERROR_PAGE).await;
+            tracing::warn!("ignoring an OAuth redirect from another login");
+            continue;
+        }
         if let Some(error) = params.error {
             respond(&mut stream, "200 OK", ERROR_PAGE).await;
             return Err(AppError::Auth(format!(
-                "autorização negada pelo Google: {error}"
+                "the provider refused the authorization: {error}"
             )));
-        }
-        if params.state.as_deref() != Some(expected_state) {
-            respond(&mut stream, "400 Bad Request", ERROR_PAGE).await;
-            return Err(AppError::Auth(
-                "state do redirect não confere (possível CSRF)".into(),
-            ));
         }
         match params.code {
             Some(code) => {
@@ -439,8 +454,15 @@ async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResul
 
 async fn read_request_target(stream: &mut TcpStream) -> AppResult<String> {
     let mut buf = vec![0u8; 8192];
-    let n = stream.read(&mut buf).await?;
-    let request = String::from_utf8_lossy(&buf[..n]);
+    let mut len = 0;
+    while len < buf.len() {
+        let n = stream.read(&mut buf[len..]).await?;
+        len += n;
+        if n == 0 || buf[..len].windows(4).any(|end| end == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let request = String::from_utf8_lossy(&buf[..len]);
     let first_line = request.lines().next().unwrap_or_default();
     Ok(first_line
         .split_whitespace()
@@ -1010,17 +1032,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_for_code_rejeita_state_divergente() {
+    async fn requests_with_another_state_do_not_end_the_login() {
         let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
 
-        let waiter = tokio::spawn(async move { wait_for_code(&listener, "state-esperado").await });
+        for forged in ["state=other&code=x", "error=access_denied"] {
+            let response = send_redirect(addr, forged).await;
+            assert!(response.starts_with("HTTP/1.1 400 Bad Request"), "{forged}");
+        }
+        send_redirect(addr, "state=expected&code=real").await;
 
-        let resp = send_redirect(addr, "state=state-errado&code=abc123").await;
-        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
+    }
 
-        let err = waiter.await.unwrap().unwrap_err();
-        assert!(matches!(err, AppError::Auth(msg) if msg.contains("CSRF")));
+    #[tokio::test]
+    async fn a_silent_connection_does_not_block_the_redirect() {
+        let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
+
+        let _silent = TcpStream::connect(addr).await.unwrap();
+        let redirect = send_redirect(addr, "state=expected&code=real");
+        tokio::time::timeout(Duration::from_secs(3), redirect)
+            .await
+            .expect("the silent connection blocked the loopback");
+
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
+    }
+
+    #[tokio::test]
+    async fn a_request_split_in_two_packets_is_read_whole() {
+        let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
+
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(b"GET /?state=expected&co").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        stream.write_all(b"de=real HTTP/1.1\r\n\r\n").await.unwrap();
+
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
     }
 
     #[tokio::test]

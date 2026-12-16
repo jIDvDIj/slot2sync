@@ -46,6 +46,40 @@ fn redact_secrets(value: &mut serde_json::Value) {
 /// Últimas `LOG_TAIL_LINES` linhas do arquivo de log de hoje
 /// (`tracing_appender::rolling::daily`), ou uma mensagem explicando a
 /// ausência — nunca falha o export inteiro por causa do log.
+/// The zip is meant to be attached to public issues.
+fn redact_log(text: &str, home: Option<&str>) -> String {
+    let text = match home.filter(|home| !home.is_empty()) {
+        Some(home) => text.replace(home, "~"),
+        None => text.to_string(),
+    };
+    let local = |c: char| c.is_ascii_alphanumeric() || "._%+-".contains(c);
+    let domain = |c: char| c.is_ascii_alphanumeric() || ".-".contains(c);
+
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find('@') {
+        let head = &rest[..at];
+        let name_start = head.trim_end_matches(local).len();
+        let tail = &rest[at + 1..];
+        let host_len = tail.find(|c| !domain(c)).unwrap_or(tail.len());
+        let host = tail[..host_len].trim_end_matches('.');
+        let is_email = name_start < at
+            && host
+                .rsplit_once('.')
+                .is_some_and(|(_, tld)| tld.len() > 1 && tld.chars().all(char::is_alphabetic));
+        if is_email {
+            out.push_str(&head[..name_start]);
+            out.push_str("<email>");
+            rest = &tail[host.len()..];
+        } else {
+            out.push_str(&rest[..=at]);
+            rest = tail;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 fn read_log_tail(log_dir: &Path) -> String {
     let today = chrono::Local::now().format("%Y-%m-%d");
     let log_path = log_dir.join(format!("slot2sync.log.{today}"));
@@ -106,7 +140,12 @@ pub fn write_zip(
     write_json_entry(&mut zip, "app_info.json", &app_info, options)?;
 
     zip.start_file("log_tail.txt", options)?;
-    zip.write_all(read_log_tail(log_dir).as_bytes())?;
+    let home = dirs::home_dir();
+    let tail = redact_log(
+        &read_log_tail(log_dir),
+        home.as_deref().and_then(Path::to_str),
+    );
+    zip.write_all(tail.as_bytes())?;
 
     zip.finish()?;
     Ok(())
@@ -140,6 +179,22 @@ mod tests {
         assert_eq!(value["clientSecret"], "REDACTED");
         assert_eq!(value["nested"][0]["password"], "REDACTED");
         assert_eq!(value["nested"][0]["keep"], "isto fica");
+    }
+
+    #[test]
+    fn redact_log_hides_emails_and_the_home_folder() {
+        let log = r"connected email=some.one+x@mail.example.org path=C:\Users\Ana\saves\a.srm";
+
+        let redacted = redact_log(log, Some(r"C:\Users\Ana"));
+
+        assert_eq!(redacted, r"connected email=<email> path=~\saves\a.srm");
+    }
+
+    #[test]
+    fn redact_log_keeps_text_that_only_looks_like_an_email() {
+        let log = "crate slot2sync@0.1.0 and user@localhost at @ alone";
+
+        assert_eq!(redact_log(log, None), log);
     }
 
     #[test]
