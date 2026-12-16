@@ -173,7 +173,10 @@ function MainScreen({
 
   const canGoBack = stack.length > 1;
   const onChildScreen =
-    canGoBack && (activeRoute.name === "emulator" || activeRoute.name === "conflicts");
+    canGoBack &&
+    (activeRoute.name === "emulator" ||
+      activeRoute.name === "conflicts" ||
+      (activeRoute.name === "settings" && activeRoute.section !== undefined));
 
   useSystemBack(canGoBack ? goBack : undefined);
   useShortcut(SHORTCUTS.back, goBack, canGoBack);
@@ -262,9 +265,15 @@ function MainScreen({
       );
       break;
     case "settings":
-      title = t("nav.settings");
+      title =
+        compact && activeRoute.section
+          ? t(`settings.sections.${activeRoute.section}`)
+          : t("nav.settings");
       page = settings ? (
         <SettingsPage
+          compact={compact}
+          section={activeRoute.section}
+          onOpenSection={(section) => navigate({ name: "settings", section })}
           settings={settings}
           onSaved={() => void reloadSettings()}
           onDisconnectProvider={() => void auth.disconnect()}
@@ -315,7 +324,6 @@ function MainScreen({
             onBack={onChildScreen ? goBack : undefined}
             syncing={syncing}
             progress={sync.progress}
-            lastSync={sync.lastSync}
             onSync={() => void syncAction.run()}
             update={update}
           />

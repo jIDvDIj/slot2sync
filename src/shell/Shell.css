@@ -336,11 +336,6 @@
   flex: 1;
 }
 
-.toolbar-meta {
-  font-size: var(--text-callout);
-  color: var(--color-label-secondary);
-}
-
 .content {
   width: 100%;
   max-width: calc(var(--content-max-width) + var(--space-12) * 2);

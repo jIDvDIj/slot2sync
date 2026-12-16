@@ -287,3 +287,15 @@ pre,
     animation-duration: 2.4s;
   }
 }
+
+.disclosure-detail {
+  font-weight: normal;
+  color: var(--color-label-secondary);
+}
+
+.disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}

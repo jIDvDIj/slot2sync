@@ -120,7 +120,6 @@ export function OverviewPage({
                     progress={sync.progress?.emulator === profile.name ? sync.progress : null}
                     conflicts={conflicts.filter((c) => c.emulator === profile.name).length}
                     pendingOps={pendingOps.filter((op) => op.emulator === profile.name)}
-                    gameCount={games.filter((g) => g.emulator === profile.name).length}
                     now={now}
                     onOpen={() => onOpenEmulator(profile.name)}
                   />

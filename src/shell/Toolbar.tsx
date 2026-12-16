@@ -1,9 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { Button } from "../components/ui/Button";
-import { useNow } from "../hooks/useNow";
-import { formatRelativeTime } from "../lib/time";
-import type { LastSync, SyncProgress, UpdateInfo } from "../types/ipc";
+import type { SyncProgress, UpdateInfo } from "../types/ipc";
 import { SyncButton } from "./SyncButton";
 import { UpdateNotice } from "./UpdateNotice";
 
@@ -16,7 +14,6 @@ interface ToolbarProps {
   onBack?: () => void;
   syncing: boolean;
   progress: SyncProgress | null;
-  lastSync: LastSync | null;
   onSync: () => void;
   update: UpdateInfo | null;
 }
@@ -30,12 +27,10 @@ export function Toolbar({
   onBack,
   syncing,
   progress,
-  lastSync,
   onSync,
   update,
 }: ToolbarProps) {
   const { t } = useTranslation();
-  const now = useNow();
 
   return (
     <div className="toolbar" data-scrolled={scrolled || undefined}>
@@ -63,14 +58,6 @@ export function Toolbar({
       <span className="toolbar-spacer" />
 
       {update ? <UpdateNotice update={update} compact={compact} /> : null}
-
-      {!compact && !syncing ? (
-        <span className="toolbar-meta">
-          {lastSync
-            ? t("syncBar.lastSynced", { when: formatRelativeTime(t, lastSync.atMs, now) })
-            : t("syncBar.neverSynced")}
-        </span>
-      ) : null}
 
       <SyncButton syncing={syncing} progress={progress} onSync={onSync} compact={compact} />
     </div>

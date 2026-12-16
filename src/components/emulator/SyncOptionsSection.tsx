@@ -5,6 +5,7 @@ import { useErrorMessage } from "../../lib/errors";
 import { setEmulatorCategories, setExcludePatterns } from "../../lib/ipc";
 import type { EmulatorProfile, SyncCategories } from "../../types/ipc";
 import { Button } from "../ui/Button";
+import { Disclosure } from "../ui/Disclosure";
 import { FormRow, FormSection, InlineStatus, TextField } from "../ui/Form";
 import { Switch } from "../ui/Switch";
 
@@ -109,40 +110,49 @@ export function SyncOptionsSection({
       {categoryError ? (
         <FormRow label={<InlineStatus tone="danger">{categoryError}</InlineStatus>} />
       ) : null}
-      <FormRow
-        label={t("options.ignoreLabel")}
-        description={t("options.ignoreHint")}
-        htmlFor={patternsId}
-      >
-        <form
-          className="patterns-row"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (patternsDirty && !patternsBusy) void savePatterns();
-          }}
-        >
-          <TextField
-            id={patternsId}
-            className="emulator-mono"
-            value={patterns}
-            placeholder={t("options.ignorePlaceholder")}
-            spellCheck={false}
-            invalid={patternsError !== null}
-            onChange={(event) => {
-              setPatterns(event.target.value);
-              setPatternsSaved(false);
-            }}
-          />
-          <Button type="submit" variant="bordered" loading={patternsBusy} disabled={!patternsDirty}>
-            {t("common.save")}
-          </Button>
-        </form>
-        {patternsError ? (
-          <InlineStatus tone="danger">{patternsError}</InlineStatus>
-        ) : patternsSaved && !patternsDirty ? (
-          <InlineStatus tone="success">{t("common.saved")}</InlineStatus>
-        ) : null}
-      </FormRow>
+      <div className="form-row">
+        <Disclosure label={t("common.advanced")}>
+          <FormRow
+            label={t("options.ignoreLabel")}
+            description={t("options.ignoreHint")}
+            htmlFor={patternsId}
+          >
+            <form
+              className="patterns-row"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (patternsDirty && !patternsBusy) void savePatterns();
+              }}
+            >
+              <TextField
+                id={patternsId}
+                className="emulator-mono"
+                value={patterns}
+                placeholder={t("options.ignorePlaceholder")}
+                spellCheck={false}
+                invalid={patternsError !== null}
+                onChange={(event) => {
+                  setPatterns(event.target.value);
+                  setPatternsSaved(false);
+                }}
+              />
+              <Button
+                type="submit"
+                variant="bordered"
+                loading={patternsBusy}
+                disabled={!patternsDirty}
+              >
+                {t("common.save")}
+              </Button>
+            </form>
+            {patternsError ? (
+              <InlineStatus tone="danger">{patternsError}</InlineStatus>
+            ) : patternsSaved && !patternsDirty ? (
+              <InlineStatus tone="success">{t("common.saved")}</InlineStatus>
+            ) : null}
+          </FormRow>
+        </Disclosure>
+      </div>
     </FormSection>
   );
 }

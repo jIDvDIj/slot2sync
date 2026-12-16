@@ -144,9 +144,6 @@ export const settings: Localized<typeof SettingsEn> = {
       nextRetry: "Próxima tentativa {{when}}",
       prioritized: "Priorizado",
     },
-    tools: {
-      title: "Ferramentas",
-    },
   },
   logViewer: {
     title: "Log da sessão",

@@ -139,9 +139,6 @@ export const settings = {
       nextRetry: "Next try {{when}}",
       prioritized: "Prioritized",
     },
-    tools: {
-      title: "Tools",
-    },
   },
   logViewer: {
     title: "Session Log",

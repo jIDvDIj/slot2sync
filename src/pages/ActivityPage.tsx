@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { BackupHistoryDialog } from "../components/activity/BackupHistoryDialog";
 import { LastSyncSummary } from "../components/activity/LastSyncSummary";
-import { LogViewerDialog } from "../components/activity/LogViewerDialog";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { FormRow, FormSection, InlineStatus } from "../components/ui/Form";
@@ -45,8 +43,6 @@ export function ActivityPage({
   const errorMessage = useErrorMessage();
   const now = useNow();
   const { errors, clear } = useRecentErrors();
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [logOpen, setLogOpen] = useState(false);
   const [retrying, setRetrying] = useState<string | null>(null);
   const [retryErrors, setRetryErrors] = useState<Record<string, string>>({});
   const [clearError, setClearError] = useState<string | null>(null);
@@ -225,28 +221,6 @@ export function ActivityPage({
           ))}
         </FormSection>
       ) : null}
-
-      <FormSection title={t("activity.tools.title")}>
-        <FormRow
-          icon="archive"
-          label={t("settings.backups.historyLabel")}
-          description={t("settings.backups.historyDescription")}
-          control={
-            <Button onClick={() => setHistoryOpen(true)}>{t("settings.backups.history")}</Button>
-          }
-        />
-        <FormRow
-          icon="document"
-          label={t("settings.diagnostics.logLabel")}
-          description={t("settings.diagnostics.logDescription")}
-          control={
-            <Button onClick={() => setLogOpen(true)}>{t("settings.diagnostics.showLog")}</Button>
-          }
-        />
-      </FormSection>
-
-      <BackupHistoryDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
-      <LogViewerDialog open={logOpen} onClose={() => setLogOpen(false)} />
     </div>
   );
 }

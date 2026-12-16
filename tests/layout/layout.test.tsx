@@ -85,7 +85,13 @@ async function walk(compact: boolean): Promise<string[]> {
   check("activity", report);
   await click(main, compact ? 2 : document.querySelectorAll(main).length - 1);
   for (const [index, name] of ["general", "sync", "notifications", "storage"].entries()) {
-    await click(".settings-sections .segmented-option", index);
+    if (compact) {
+      if (index > 0) await click(".toolbar-back");
+      check("settings list", report);
+      await click(".settings-list button", index);
+    } else {
+      await click(".settings-sections .segmented-option", index);
+    }
     check(`settings ${name}`, report);
   }
   for (const index of [...document.querySelectorAll(".settings-panel button")].keys()) {
