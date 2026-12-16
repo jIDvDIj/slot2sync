@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use serde::Deserialize;
+use tauri::plugin::mobile::PluginInvokeError;
 use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{Manager, Runtime};
 
 use crate::error::{AppError, AppResult};
-use crate::secrets::SecretCipher;
+use crate::secrets::{DecryptError, SecretCipher};
 
 struct CipherState(Arc<dyn SecretCipher>);
 
@@ -24,21 +25,27 @@ impl<R: Runtime> KeystoreCipher<R> {
     /// Blocks until the plugin answers. The plugin runs on the UI thread, so
     /// callers must be off it: every `SecretStore` call goes through
     /// `spawn_blocking`.
-    fn call(&self, command: &str, value: &str) -> AppResult<String> {
+    fn call(&self, command: &str, value: &str) -> Result<String, PluginInvokeError> {
         self.handle
             .run_mobile_plugin::<CipherResponse>(command, serde_json::json!({ "value": value }))
             .map(|r| r.value)
-            .map_err(|e| AppError::Other(format!("secret cipher failed ({command}): {e}")))
     }
 }
 
 impl<R: Runtime> SecretCipher for KeystoreCipher<R> {
     fn encrypt(&self, plain: &str) -> AppResult<String> {
         self.call("encrypt", plain)
+            .map_err(|e| AppError::Other(format!("secret cipher failed (encrypt): {e}")))
     }
 
-    fn decrypt(&self, sealed: &str) -> AppResult<String> {
-        self.call("decrypt", sealed)
+    fn decrypt(&self, sealed: &str) -> Result<String, DecryptError> {
+        self.call("decrypt", sealed).map_err(|e| {
+            let code = match &e {
+                PluginInvokeError::InvokeRejected(rejection) => rejection.code.as_deref(),
+                _ => None,
+            };
+            DecryptError::from_rejection(code, format!("secret cipher failed (decrypt): {e}"))
+        })
     }
 }
 

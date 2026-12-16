@@ -76,7 +76,30 @@ impl SecretStore for MemSecrets {
 #[cfg(any(mobile, test))]
 pub trait SecretCipher: Send + Sync {
     fn encrypt(&self, plain: &str) -> AppResult<String>;
-    fn decrypt(&self, sealed: &str) -> AppResult<String>;
+    fn decrypt(&self, sealed: &str) -> Result<String, DecryptError>;
+}
+
+/// Why a sealed value could not be opened.
+#[cfg(any(mobile, test))]
+#[derive(Debug)]
+pub enum DecryptError {
+    /// The value can never be opened again: the key is gone or the data is bad.
+    Unreadable(String),
+    /// The cipher failed this time; a later attempt may succeed.
+    Unavailable(crate::error::AppError),
+}
+
+#[cfg(any(mobile, test))]
+impl DecryptError {
+    /// Only the plugin's explicit code is permanent: discarding a secret signs
+    /// the user out, so an unknown failure must keep it.
+    pub fn from_rejection(code: Option<&str>, message: String) -> Self {
+        if code == Some(crate::constants::SECRET_UNREADABLE_CODE) {
+            Self::Unreadable(message)
+        } else {
+            Self::Unavailable(crate::error::AppError::Other(message))
+        }
+    }
 }
 
 #[cfg(any(mobile, test))]
@@ -139,7 +162,8 @@ impl SecretStore for SqliteSecretStore {
         };
         match self.cipher.decrypt(sealed) {
             Ok(plain) => Ok(Some(plain)),
-            Err(err) => {
+            Err(DecryptError::Unavailable(err)) => Err(err),
+            Err(DecryptError::Unreadable(err)) => {
                 // Unreadable for good (key lost on restore, or corrupted): drop it so
                 // the user signs in again and the device id is regenerated.
                 tracing::warn!(key, error = %err, "discarding a secret that cannot be decrypted");
@@ -165,7 +189,9 @@ mod tests {
 
     use super::*;
     use crate::auth::{StoredAuth, TokenStore};
-    use crate::constants::{KEYRING_DEVICE_ID_KEY, KEYRING_GOOGLE_REFRESH_TOKEN_KEY};
+    use crate::constants::{
+        KEYRING_DEVICE_ID_KEY, KEYRING_GOOGLE_REFRESH_TOKEN_KEY, SECRET_UNREADABLE_CODE,
+    };
     use crate::storage::db::Db;
 
     /// Reversible stand-in for the Keystore cipher; a different `key` cannot
@@ -183,7 +209,8 @@ mod tests {
             Ok(format!("{:02x}{body}", self.key))
         }
 
-        fn decrypt(&self, sealed: &str) -> AppResult<String> {
+        fn decrypt(&self, sealed: &str) -> Result<String, DecryptError> {
+            let unreadable = |why: &str| DecryptError::Unreadable(why.into());
             let bytes = (0..sealed.len())
                 .step_by(2)
                 .map(|i| {
@@ -193,12 +220,12 @@ mod tests {
                 })
                 .collect::<Option<Vec<u8>>>()
                 .filter(|b| !b.is_empty())
-                .ok_or_else(|| crate::error::AppError::Other("corrupted".into()))?;
+                .ok_or_else(|| unreadable("corrupted"))?;
             if bytes[0] != self.key {
-                return Err(crate::error::AppError::Other("wrong key".into()));
+                return Err(unreadable("wrong key"));
             }
             String::from_utf8(bytes[1..].iter().map(|b| b ^ self.key).collect())
-                .map_err(|_| crate::error::AppError::Other("corrupted".into()))
+                .map_err(|_| unreadable("corrupted"))
         }
     }
 
@@ -267,6 +294,57 @@ mod tests {
             store(&db, 9).get(KEYRING_DEVICE_ID_KEY).unwrap().as_deref(),
             Some(restored.as_str())
         );
+    }
+
+    /// A Keystore that answers with a passing error.
+    struct BusyCipher;
+
+    impl SecretCipher for BusyCipher {
+        fn encrypt(&self, _plain: &str) -> AppResult<String> {
+            Err(crate::error::AppError::Other("busy".into()))
+        }
+
+        fn decrypt(&self, _sealed: &str) -> Result<String, DecryptError> {
+            Err(DecryptError::from_rejection(None, "busy".into()))
+        }
+    }
+
+    #[test]
+    fn passing_decrypt_failure_is_reported_and_keeps_the_secret() {
+        let db = Db::open_in_memory().unwrap();
+        store(&db, 7).set("k", "secret").unwrap();
+        let busy = SqliteSecretStore::new(db.clone(), Arc::new(BusyCipher));
+
+        assert!(busy.get("k").is_err());
+        assert_eq!(store(&db, 7).get("k").unwrap().as_deref(), Some("secret"));
+    }
+
+    #[test]
+    fn device_id_is_kept_through_a_passing_decrypt_failure() {
+        let db = Db::open_in_memory().unwrap();
+        let original = crate::device::get_or_create(&store(&db, 7)).unwrap();
+        let busy = SqliteSecretStore::new(db.clone(), Arc::new(BusyCipher));
+
+        assert!(crate::device::get_or_create(&busy).is_err());
+        assert_eq!(
+            crate::device::get_or_create(&store(&db, 7)).unwrap(),
+            original
+        );
+    }
+
+    #[test]
+    fn only_the_unreadable_rejection_code_is_permanent() {
+        let classify = |code| DecryptError::from_rejection(code, "boom".into());
+
+        assert!(matches!(
+            classify(Some(SECRET_UNREADABLE_CODE)),
+            DecryptError::Unreadable(_)
+        ));
+        assert!(matches!(
+            classify(Some("other")),
+            DecryptError::Unavailable(_)
+        ));
+        assert!(matches!(classify(None), DecryptError::Unavailable(_)));
     }
 
     #[test]
