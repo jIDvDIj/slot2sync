@@ -226,8 +226,7 @@ async fn connect_oauth_mobile(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<AuthStatus> {
-    use std::sync::Mutex;
-    use tokio::sync::oneshot;
+    use tokio::sync::mpsc;
 
     use crate::auth::deep_link;
 
@@ -242,15 +241,13 @@ async fn connect_oauth_mobile(
     // provedor completaria o fluxo errado.
     let expected_redirect = auth.mobile_redirect()?.to_string();
 
-    let (tx, rx) = oneshot::channel::<String>();
-    let tx = Mutex::new(Some(tx));
+    let (tx, rx) = mpsc::channel::<String>(8);
     let listener =
         deep_link::listen_until_dropped(&app, deep_link::DEEP_LINK_EVENT, move |event| {
             match deep_link::matching_redirect(event.payload(), &expected_redirect) {
                 Some(url) => {
-                    if let Some(sender) = tx.lock().unwrap().take() {
-                        let _ = sender.send(url);
-                    }
+                    // A full queue means a flood of forged redirects; dropping is fine.
+                    let _ = tx.try_send(url);
                 }
                 None => tracing::debug!("ignoring a deep link that is not this login's redirect"),
             }

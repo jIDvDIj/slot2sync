@@ -284,7 +284,7 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
     http: &reqwest::Client,
     config: &OAuthConfig,
     app: &tauri::AppHandle<R>,
-    redirect_rx: tokio::sync::oneshot::Receiver<String>,
+    mut redirect_rx: tokio::sync::mpsc::Receiver<String>,
 ) -> AppResult<TokenResponse> {
     use tauri_plugin_opener::OpenerExt;
 
@@ -300,42 +300,47 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
         .map_err(|e| AppError::Auth(format!("não foi possível abrir o navegador: {e}")))?;
     tracing::info!("aguardando autorização via deep link (redirect: {redirect_uri})");
 
-    let redirect_url = tokio::time::timeout(AUTH_FLOW_TIMEOUT, async {
-        redirect_rx
-            .await
-            .map_err(|_| AppError::Auth("canal de deep link fechado antes do redirect".into()))
-    })
+    let code = tokio::time::timeout(
+        AUTH_FLOW_TIMEOUT,
+        wait_for_redirect(&mut redirect_rx, &state),
+    )
     .await
-    .map_err(|_| AppError::Auth("tempo esgotado aguardando o deep link OAuth".into()))??;
-
-    let parsed = url::Url::parse(&redirect_url)
-        .map_err(|e| AppError::Auth(format!("deep link inválido: {e}")))?;
-
-    let mut code: Option<String> = None;
-    let mut recv_state: Option<String> = None;
-    let mut error: Option<String> = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => recv_state = Some(v.into_owned()),
-            "error" => error = Some(v.into_owned()),
-            _ => {}
-        }
-    }
-
-    if let Some(err) = error {
-        return Err(AppError::Auth(format!(
-            "autorização negada pelo provedor: {err}"
-        )));
-    }
-    if recv_state.as_deref() != Some(&state) {
-        return Err(AppError::Auth(
-            "state do deep link não confere (possível CSRF)".into(),
-        ));
-    }
-    let code = code.ok_or_else(|| AppError::Auth("deep link sem authorization code".into()))?;
+    .map_err(|_| AppError::Auth("timed out waiting for the OAuth deep link".into()))??;
 
     exchange_code(http, config, &code, &pkce.verifier, &redirect_uri).await
+}
+
+/// Any app can open our scheme, so a redirect that does not carry this
+/// login's `state` is ignored instead of ending the login.
+#[cfg(any(mobile, test))]
+async fn wait_for_redirect(
+    redirects: &mut tokio::sync::mpsc::Receiver<String>,
+    expected_state: &str,
+) -> AppResult<String> {
+    while let Some(redirect) = redirects.recv().await {
+        let Ok(url) = url::Url::parse(&redirect) else {
+            continue;
+        };
+        let param = |name: &str| {
+            url.query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+        };
+        if param("state").as_deref() != Some(expected_state) {
+            tracing::warn!("ignoring an OAuth redirect from another login");
+            continue;
+        }
+        if let Some(error) = param("error") {
+            return Err(AppError::Auth(format!(
+                "the provider refused the authorization: {error}"
+            )));
+        }
+        return param("code")
+            .ok_or_else(|| AppError::Auth("deep link without an authorization code".into()));
+    }
+    Err(AppError::Auth(
+        "the deep link channel closed before the redirect".into(),
+    ))
 }
 
 /// Monta a URL de consentimento OAuth2+PKCE, com os parâmetros extras de cada
@@ -1414,5 +1419,57 @@ mod tests {
 
             assert_eq!(email, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_link_redirect_tests {
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    fn redirects(urls: &[&str]) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel(8);
+        for url in urls {
+            tx.try_send(url.to_string()).unwrap();
+        }
+        rx
+    }
+
+    #[tokio::test]
+    async fn a_redirect_with_another_state_does_not_end_the_login() {
+        let mut rx = redirects(&[
+            "app://cb?code=forged&state=other",
+            "app://cb?error=access_denied",
+            "not a url",
+            "app://cb?code=real&state=expected",
+        ]);
+
+        let code = wait_for_redirect(&mut rx, "expected").await.unwrap();
+
+        assert_eq!(code, "real");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_from_the_provider_ends_the_login() {
+        let mut rx = redirects(&["app://cb?error=access_denied&state=expected"]);
+
+        let error = wait_for_redirect(&mut rx, "expected").await.unwrap_err();
+
+        assert!(error.to_string().contains("access_denied"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_without_a_code_is_an_error() {
+        let mut rx = redirects(&["app://cb?state=expected"]);
+
+        assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_closed_channel_ends_the_wait() {
+        let mut rx = redirects(&[]);
+
+        assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
     }
 }
