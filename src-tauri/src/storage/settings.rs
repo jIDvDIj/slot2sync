@@ -140,8 +140,7 @@ impl NotificationLevel {
     }
 }
 
-/// Gatilhos de sync automático. (→ ipc.ts) Default: todos ligados. O sync
-/// manual nunca é afetado por estes flags.
+/// Gatilhos de sync automático. (→ ipc.ts) The manual sync ignores these flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TriggerSettings {
@@ -156,11 +155,16 @@ pub struct TriggerSettings {
 impl Default for TriggerSettings {
     fn default() -> Self {
         Self {
-            startup: true,
+            startup: startup_default(cfg!(mobile)),
             emulator_start: true,
             emulator_stop: true,
         }
     }
+}
+
+/// Opening the app syncs by default on desktop only; on a phone the person turns it on.
+fn startup_default(is_mobile: bool) -> bool {
+    !is_mobile
 }
 
 fn get(conn: &Connection, key: &str) -> AppResult<Option<String>> {
@@ -302,10 +306,15 @@ pub fn set_notification_level(conn: &Connection, level: NotificationLevel) -> Ap
     set(conn, SETTING_NOTIFICATION_LEVEL, level.as_str())
 }
 
-/// Gatilhos automáticos habilitados (default: todos ligados).
+/// Gatilhos automáticos habilitados.
 pub fn triggers(conn: &Connection) -> AppResult<TriggerSettings> {
+    triggers_for(conn, cfg!(mobile))
+}
+
+/// A choice the person saved wins over the platform default.
+fn triggers_for(conn: &Connection, is_mobile: bool) -> AppResult<TriggerSettings> {
     Ok(TriggerSettings {
-        startup: get_bool(conn, SETTING_TRIGGER_STARTUP, true)?,
+        startup: get_bool(conn, SETTING_TRIGGER_STARTUP, startup_default(is_mobile))?,
         emulator_start: get_bool(conn, SETTING_TRIGGER_EMULATOR_START, true)?,
         emulator_stop: get_bool(conn, SETTING_TRIGGER_EMULATOR_STOP, true)?,
     })
@@ -415,6 +424,36 @@ mod tests {
                 }
             );
             assert_eq!(notification_level(conn)?, NotificationLevel::All);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn startup_sync_is_off_by_default_only_on_mobile() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_sync(|conn| {
+            assert!(triggers_for(conn, false)?.startup);
+            assert!(!triggers_for(conn, true)?.startup);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn saved_startup_choice_wins_over_the_platform_default() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_sync(|conn| {
+            for chosen in [true, false] {
+                set_triggers(
+                    conn,
+                    &TriggerSettings {
+                        startup: chosen,
+                        emulator_start: true,
+                        emulator_stop: true,
+                    },
+                )?;
+                assert_eq!(triggers_for(conn, true)?.startup, chosen);
+                assert_eq!(triggers_for(conn, false)?.startup, chosen);
+            }
             Ok(())
         });
     }

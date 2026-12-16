@@ -80,9 +80,7 @@ pub fn run() {
             .plugin(sync::mobile_storage::init())
             .plugin(secret_cipher::init())
             .plugin(tauri_plugin_deep_link::init())
-            .plugin(tauri_plugin_opener::init())
-            // Foreground and background sync triggers.
-            .on_window_event(platform::mobile::on_window_event);
+            .plugin(tauri_plugin_opener::init());
     }
 
     builder
@@ -289,7 +287,7 @@ pub fn run() {
                     .with(storage::settings::triggers)
                     .await
                     .map(|t| t.startup)
-                    .unwrap_or(true);
+                    .unwrap_or_else(|_| storage::settings::TriggerSettings::default().startup);
                 if !enabled {
                     tracing::info!("gatilho startup desativado; sync de inicialização ignorado");
                     return;

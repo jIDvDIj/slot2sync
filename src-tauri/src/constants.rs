@@ -135,9 +135,6 @@ pub const TRIGGER_SHUTDOWN: &str = "shutdown";
 pub const TRIGGER_MANUAL: &str = "manual";
 pub const TRIGGER_EMULATOR_START: &str = "emulator-start";
 pub const TRIGGER_EMULATOR_STOP: &str = "emulator-stop";
-/// Gatilhos exclusivos do mobile (substituem watcher e startup/shutdown).
-pub const TRIGGER_FOREGROUND: &str = "foreground";
-pub const TRIGGER_BACKGROUND: &str = "background";
 /// Scan periódico em background (timer com jitter; só-desktop).
 pub const TRIGGER_SCHEDULED: &str = "scheduled";
 /// Mudança de arquivo detectada pelo watcher de filesystem (só-desktop).
