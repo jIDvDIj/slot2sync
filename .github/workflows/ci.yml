@@ -68,6 +68,12 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Install the browser used by the layout tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Frontend tests
+        run: npm test
+
   # Testes Rust por SO — pega quebra específica de Windows antes da release.
   # (Toolchain beta ficou de fora de propósito: falso positivo de rustc beta
   # bloquearia o gatekeeper ci-passed.)
