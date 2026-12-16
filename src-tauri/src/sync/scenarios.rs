@@ -14,7 +14,9 @@ use super::{
     DesktopStorage, LastSyncStore, Layout, SyncCategory, SyncDirection, SyncEngine, SyncState,
     SyncSummary, SyncTarget,
 };
-use crate::constants::{DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE};
+use crate::constants::{
+    DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, TRIGGER_MANUAL, TRIGGER_SCHEDULED,
+};
 use crate::drive::mock::MockDrive;
 use crate::emulator::EmulatorProfile;
 use crate::events::bus::{AppEvent, EventBus};
@@ -180,7 +182,6 @@ impl Harness {
                 "test",
                 None,
                 Some(&self.device_id),
-                NotificationLevel::None,
                 5,
             )
             .await
@@ -1481,7 +1482,7 @@ async fn sync_com_transferencia_publica_notificacao_de_conclusao() {
     assert_eq!(summary.uploaded, 1);
     let titles = notification_titles(&mut events);
     assert!(
-        titles.iter().any(|t| t.contains("concluída")),
+        titles.iter().any(|t| t.contains("sync finished")),
         "esperava a notificação de conclusão; recebi {titles:?}"
     );
 }
@@ -1552,7 +1553,7 @@ async fn conflito_publica_notificacao_no_nivel_de_erros() {
     assert_eq!(summary.conflicts, 1);
     let titles = notification_titles(&mut events);
     assert!(
-        titles.iter().any(|t| t.contains("conflito")),
+        titles.iter().any(|t| t.contains("conflicts")),
         "esperava a notificação de conflito; recebi {titles:?}"
     );
 }
@@ -1600,7 +1601,7 @@ async fn falha_de_sync_publica_notificacao_de_erro() {
     assert_eq!(summary.failed, 1);
     let titles = notification_titles(&mut events);
     assert!(
-        titles.iter().any(|t| t.contains("falha")),
+        titles.iter().any(|t| t.contains("failed")),
         "esperava a notificação de erro; recebi {titles:?}"
     );
 }
@@ -1939,4 +1940,123 @@ async fn reconnecting_allows_a_new_sign_in_notification() {
     h.sync().await;
 
     assert_eq!(drain_reauth_events(&mut rx), (1, 1));
+}
+
+/// Drains the native notification requests published so far.
+fn notifications(events: &mut tokio::sync::broadcast::Receiver<AppEvent>) -> Vec<String> {
+    let mut sent = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::Notify(n) = event {
+            sent.push(format!("{}\n{}", n.title, n.body));
+        }
+    }
+    sent
+}
+
+impl Harness {
+    async fn notify_errors_only(&self) {
+        self.db
+            .with(|conn| settings::set_notification_level(conn, NotificationLevel::ErrorsOnly))
+            .await
+            .unwrap();
+    }
+
+    /// An emulator whose folder is gone: it fails on every run.
+    async fn add_broken_emulator(&self, name: &str) {
+        let profile = EmulatorProfile {
+            name: name.to_string(),
+            root_path: self.saves_dir.join("unplugged").join(name),
+            saves_paths: vec![PathBuf::from("saves")],
+            config_paths: vec![],
+            state_paths: vec![],
+            exclude_patterns: vec![],
+        };
+        self.db
+            .with(move |conn| emulators::upsert(conn, &profile))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn failures_of_several_emulators_share_one_notification() {
+    let h = Harness::new().await;
+    h.notify_errors_only().await;
+    h.add_broken_emulator("DuckStation").await;
+    h.add_broken_emulator("PCSX2").await;
+    let mut events = h.subscribe();
+
+    h.sync().await;
+
+    let sent = notifications(&mut events);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains("DuckStation"), "{sent:?}");
+    assert!(sent[0].contains("PCSX2"), "{sent:?}");
+}
+
+#[tokio::test]
+async fn failure_notification_does_not_show_the_raw_error() {
+    let h = Harness::new().await;
+    h.notify_errors_only().await;
+    h.add_broken_emulator("PCSX2").await;
+    let mut events = h.subscribe();
+
+    h.sync().await;
+
+    let sent = notifications(&mut events);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let raw = h.engine.recent_errors()[0].message.clone();
+    assert!(!sent[0].contains(&raw), "{sent:?}");
+}
+
+#[tokio::test]
+async fn repeated_failure_notifies_again_only_on_manual_sync_or_after_recovery() {
+    let h = Harness::new().await;
+    h.notify_errors_only().await;
+    let root = h.saves_dir.parent().unwrap().to_path_buf();
+    std::fs::remove_dir_all(&root).unwrap();
+    let mut events = h.subscribe();
+    let run = |trigger: &'static str| h.engine.sync_all(SyncDirection::Bidirectional, trigger);
+
+    run(TRIGGER_SCHEDULED).await.unwrap();
+    assert_eq!(notifications(&mut events).len(), 1);
+    run(TRIGGER_SCHEDULED).await.unwrap();
+    assert_eq!(notifications(&mut events).len(), 0);
+    run(TRIGGER_MANUAL).await.unwrap();
+    assert_eq!(notifications(&mut events).len(), 1);
+
+    std::fs::create_dir_all(&h.saves_dir).unwrap();
+    run(TRIGGER_SCHEDULED).await.unwrap();
+    assert_eq!(notifications(&mut events).len(), 0);
+    std::fs::remove_dir_all(&root).unwrap();
+    run(TRIGGER_SCHEDULED).await.unwrap();
+    assert_eq!(notifications(&mut events).len(), 1);
+}
+
+#[tokio::test]
+async fn several_conflicts_share_one_notification() {
+    let h = Harness::new().await;
+    h.notify_errors_only().await;
+    h.write_local("a.bin", b"v1", T);
+    h.write_local("b.bin", b"v1", T);
+    h.sync().await;
+    for name in ["a.bin", "b.bin"] {
+        h.write_local(name, b"v2-local", T + S10);
+        h.drive.overwrite_as_device(
+            EMU,
+            SyncCategory::Saves,
+            name,
+            b"v2-remote",
+            T + 2 * S10,
+            "other-device",
+        );
+    }
+    let mut events = h.subscribe();
+
+    let summary = h.sync().await;
+
+    assert_eq!(summary.conflicts, 2);
+    let sent = notifications(&mut events);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(sent[0].contains('2'), "{sent:?}");
 }

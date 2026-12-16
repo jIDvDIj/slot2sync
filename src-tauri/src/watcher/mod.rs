@@ -196,7 +196,7 @@ fn spawn_consumer(
 
             // Notificação "emulador detectado" (só na abertura, nível `all`).
             if running && settings.notification_level.notifies_info() {
-                bus.notify("Slot2Sync", format!("Emulador detectado: {name}"));
+                bus.notify("Slot2Sync", format!("Emulator detected: {name}"));
             }
 
             let enabled = if running {
