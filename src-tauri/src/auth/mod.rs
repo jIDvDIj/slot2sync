@@ -36,11 +36,17 @@ use oauth::OAuthConfig;
 /// Google is always listed, so a build without credentials still explains
 /// what is missing when tried.
 pub fn available_providers() -> Vec<ProviderKind> {
+    providers_with(cfg!(mobile), OAuthConfig::from_env)
+}
+
+fn providers_with(
+    mobile: bool,
+    config_for: impl Fn(ProviderKind) -> Option<OAuthConfig>,
+) -> Vec<ProviderKind> {
     let optional = [ProviderKind::Dropbox, ProviderKind::OneDrive];
     std::iter::once(ProviderKind::GoogleDrive)
         .chain(optional.into_iter().filter(|&kind| {
-            OAuthConfig::from_env(kind)
-                .is_some_and(|config| !cfg!(mobile) || config.mobile_redirect.is_some())
+            config_for(kind).is_some_and(|config| !mobile || config.mobile_redirect.is_some())
         }))
         .collect()
 }
@@ -895,17 +901,59 @@ mod tests {
 mod provider_list_tests {
     use super::*;
 
-    #[test]
-    fn google_comes_first_and_a_provider_without_oauth_is_never_listed() {
-        let providers = available_providers();
-
-        assert_eq!(providers.first(), Some(&ProviderKind::GoogleDrive));
-        assert!(!providers.contains(&ProviderKind::LocalFolder));
-        for kind in [ProviderKind::Dropbox, ProviderKind::OneDrive] {
-            assert_eq!(
-                providers.contains(&kind),
-                OAuthConfig::from_env(kind).is_some()
-            );
+    fn config(mobile_redirect: Option<&str>) -> OAuthConfig {
+        OAuthConfig {
+            client_id: "id".into(),
+            auth_endpoint: String::new(),
+            token_endpoint: String::new(),
+            scope: String::new(),
+            userinfo: oauth::UserinfoStrategy::GoogleOidc,
+            client_secret: None,
+            mobile_redirect: mobile_redirect.map(str::to_string),
+            extra_auth_params: &[],
         }
+    }
+
+    /// Dropbox has a mobile redirect, OneDrive does not.
+    fn both(kind: ProviderKind) -> Option<OAuthConfig> {
+        Some(config(
+            (kind == ProviderKind::Dropbox).then_some("app://cb"),
+        ))
+    }
+
+    #[test]
+    fn google_is_listed_even_without_any_client() {
+        assert_eq!(
+            providers_with(false, |_| None),
+            vec![ProviderKind::GoogleDrive]
+        );
+    }
+
+    #[test]
+    fn a_provider_with_a_client_is_listed_on_desktop() {
+        assert_eq!(
+            providers_with(false, both),
+            vec![
+                ProviderKind::GoogleDrive,
+                ProviderKind::Dropbox,
+                ProviderKind::OneDrive
+            ]
+        );
+    }
+
+    #[test]
+    fn a_phone_also_needs_the_mobile_redirect() {
+        assert_eq!(
+            providers_with(true, both),
+            vec![ProviderKind::GoogleDrive, ProviderKind::Dropbox]
+        );
+    }
+
+    #[test]
+    fn the_build_list_starts_with_google() {
+        assert_eq!(
+            available_providers().first(),
+            Some(&ProviderKind::GoogleDrive)
+        );
     }
 }

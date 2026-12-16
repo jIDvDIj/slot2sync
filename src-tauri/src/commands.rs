@@ -1529,6 +1529,14 @@ pub fn set_log_streaming(enabled: bool) {
 /// para bootstrap/orquestração, validado manualmente.
 #[cfg(all(test, desktop, not(windows)))]
 mod tests {
+    #[test]
+    fn the_provider_command_returns_the_build_list() {
+        assert_eq!(
+            super::get_available_providers(),
+            crate::auth::available_providers()
+        );
+    }
+
     use tauri::test::MockRuntime;
 
     use super::*;
