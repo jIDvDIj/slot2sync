@@ -321,6 +321,23 @@ async fn connect_local_folder_impl(
 /// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
 /// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
 /// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn open_privacy_policy() -> AppResult<()> {
+    open::that_detached(crate::constants::PRIVACY_POLICY_URL)?;
+    Ok(())
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn open_privacy_policy(app: AppHandle) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+
+    app.opener()
+        .open_url(crate::constants::PRIVACY_POLICY_URL, None::<&str>)
+        .map_err(|err| AppError::Other(format!("could not open the browser: {err}")))
+}
+
 /// OAuth providers this build can sign in to. Google is always listed, so a
 /// build without credentials still explains what is missing when tried.
 #[tauri::command]

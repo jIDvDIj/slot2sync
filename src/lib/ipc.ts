@@ -61,6 +61,11 @@ export function connectLocalFolder(path: string): Promise<AuthStatus> {
   return invoke<AuthStatus>("connect_local_folder", { path });
 }
 
+/** Opens the policy page in the system browser. */
+export function openPrivacyPolicy(): Promise<void> {
+  return invoke("open_privacy_policy");
+}
+
 /** OAuth providers this build has a client for. */
 export function getAvailableProviders(): Promise<ProviderKind[]> {
   return invoke<ProviderKind[]>("get_available_providers");
