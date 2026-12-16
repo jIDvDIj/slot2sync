@@ -165,7 +165,7 @@ async fn activate_provider(
 }
 
 /// Abre o navegador para o consentimento OAuth2 e aguarda a autorização.
-/// Desktop: TCP loopback (RFC 8252). Mobile: deep link `slot2sync://oauth`
+/// Desktop: TCP loopback (RFC 8252). Mobile: a custom scheme deep link
 /// (ver `connect_oauth_mobile`, compartilhado pelos três provedores OAuth).
 #[cfg(desktop)]
 #[tauri::command]

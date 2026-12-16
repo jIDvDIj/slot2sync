@@ -15,7 +15,7 @@ use super::{
     SyncSummary, SyncTarget,
 };
 use crate::constants::{
-    DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, TRIGGER_MANUAL, TRIGGER_SCHEDULED,
+    REMOTE_BATCH_MIN_OPS, REMOTE_MANIFEST_FILE, TRIGGER_MANUAL, TRIGGER_SCHEDULED,
 };
 use crate::drive::mock::MockDrive;
 use crate::emulator::EmulatorProfile;
@@ -252,7 +252,7 @@ async fn primeiro_sync_mescla_local_e_drive_com_backup() {
 
     assert_eq!(h.manifest_len().await, 3);
     // Snapshot de auditoria publicado na raiz Slot2Sync/.
-    assert!(h.drive.root_file(DRIVE_MANIFEST_FILE).is_some());
+    assert!(h.drive.root_file(REMOTE_MANIFEST_FILE).is_some());
 }
 
 /// Primeiro sync de um arquivo divergente publicado por OUTRO dispositivo:
@@ -470,7 +470,7 @@ async fn a_fila_do_sync_esvazia_ao_fim_da_rodada() {
 #[tokio::test]
 async fn batch_upload_agrupa_arquivos_novos() {
     let h = Harness::new().await;
-    for i in 0..DRIVE_BATCH_MIN_OPS {
+    for i in 0..REMOTE_BATCH_MIN_OPS {
         h.write_local(
             &format!("jogo/save-{i:02}.bin"),
             format!("dado-{i}").as_bytes(),
@@ -480,7 +480,7 @@ async fn batch_upload_agrupa_arquivos_novos() {
 
     let summary = h.sync().await;
 
-    assert_eq!(summary.uploaded as usize, DRIVE_BATCH_MIN_OPS);
+    assert_eq!(summary.uploaded as usize, REMOTE_BATCH_MIN_OPS);
     assert_eq!(summary.failed, 0);
     assert_eq!(
         h.drive
@@ -495,7 +495,7 @@ async fn batch_upload_agrupa_arquivos_novos() {
             .load(std::sync::atomic::Ordering::SeqCst),
         1
     );
-    assert_eq!(h.manifest_len().await, DRIVE_BATCH_MIN_OPS);
+    assert_eq!(h.manifest_len().await, REMOTE_BATCH_MIN_OPS);
     assert_eq!(h.remote_content("jogo/save-00.bin").unwrap(), b"dado-0");
 }
 
@@ -505,7 +505,7 @@ async fn batch_upload_agrupa_arquivos_novos() {
 async fn fallback_per_file_quando_batch_falha() {
     let h = Harness::new().await;
     h.drive.set_fail_next_batch();
-    for i in 0..DRIVE_BATCH_MIN_OPS {
+    for i in 0..REMOTE_BATCH_MIN_OPS {
         h.write_local(
             &format!("jogo/save-{i:02}.bin"),
             format!("dado-{i}").as_bytes(),
@@ -515,7 +515,7 @@ async fn fallback_per_file_quando_batch_falha() {
 
     let summary = h.sync().await;
 
-    assert_eq!(summary.uploaded as usize, DRIVE_BATCH_MIN_OPS);
+    assert_eq!(summary.uploaded as usize, REMOTE_BATCH_MIN_OPS);
     assert_eq!(summary.failed, 0);
     assert_eq!(
         h.drive
@@ -528,7 +528,7 @@ async fn fallback_per_file_quando_batch_falha() {
         h.drive
             .upload_new_calls
             .load(std::sync::atomic::Ordering::SeqCst) as usize,
-        DRIVE_BATCH_MIN_OPS + 1
+        REMOTE_BATCH_MIN_OPS + 1
     );
 }
 

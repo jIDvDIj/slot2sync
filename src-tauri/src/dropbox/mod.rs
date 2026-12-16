@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::AuthManager;
-use crate::constants::{DRIVE_MAX_RETRIES, DRIVE_ROOT_FOLDER};
+use crate::constants::{REMOTE_MAX_RETRIES, REMOTE_ROOT_FOLDER};
 use crate::error::{AppError, AppResult};
 use crate::remote::device_index::{DeviceEntry, DeviceIndex, INDEX_FILE_NAME};
 use crate::remote::http::{send_with_retry, RateLimiter};
@@ -71,11 +71,11 @@ impl DropboxClient {
     {
         // Dropbox sinaliza rate limit com 429 + `Retry-After`, já coberto pelo
         // caminho genérico de `remote::http`; nenhuma regra extra necessária.
-        send_with_retry(&self.auth, op_name, DRIVE_MAX_RETRIES, |_, _| false, build).await
+        send_with_retry(&self.auth, op_name, REMOTE_MAX_RETRIES, |_, _| false, build).await
     }
 
     fn root_path() -> String {
-        format!("/{DRIVE_ROOT_FOLDER}")
+        format!("/{REMOTE_ROOT_FOLDER}")
     }
 
     async fn create_folder(&self, path: &str) -> AppResult<()> {

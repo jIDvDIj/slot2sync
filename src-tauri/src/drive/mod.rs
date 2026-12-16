@@ -35,7 +35,7 @@ pub(crate) const FOLDER_MIME_TYPE: &str = "application/vnd.google-apps.folder";
 pub(crate) const OCTET_STREAM: &str = "application/octet-stream";
 
 /// Acima disso o upload usa sessão resumable em vez de multipart.
-pub(crate) use crate::constants::DRIVE_SIMPLE_UPLOAD_MAX_BYTES as SIMPLE_UPLOAD_MAX_BYTES;
+pub(crate) use crate::constants::REMOTE_SIMPLE_UPLOAD_MAX_BYTES as SIMPLE_UPLOAD_MAX_BYTES;
 
 pub(crate) const FILE_FIELDS: &str = "id,name,mimeType,modifiedTime,size,md5Checksum,appProperties";
 pub(crate) const LIST_FIELDS: &str =

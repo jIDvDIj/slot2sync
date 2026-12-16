@@ -4,16 +4,16 @@
 #![allow(dead_code)]
 
 /// Pasta raiz criada no Google Drive do usuário.
-pub const DRIVE_ROOT_FOLDER: &str = "Slot2Sync";
+pub const REMOTE_ROOT_FOLDER: &str = "Slot2Sync";
 
 /// Subpastas criadas dentro de `Slot2Sync/<Emulador>/`.
-pub const DRIVE_SAVES_FOLDER: &str = "saves";
-pub const DRIVE_STATES_FOLDER: &str = "savestates";
-pub const DRIVE_CONFIG_FOLDER: &str = "config";
+pub const REMOTE_SAVES_FOLDER: &str = "saves";
+pub const REMOTE_STATES_FOLDER: &str = "savestates";
+pub const REMOTE_CONFIG_FOLDER: &str = "config";
 
 /// Snapshot do manifest publicado no Drive a cada sync (a fonte de verdade
 /// operacional é a tabela SQLite local).
-pub const DRIVE_MANIFEST_FILE: &str = "sync_manifest.json";
+pub const REMOTE_MANIFEST_FILE: &str = "sync_manifest.json";
 
 /// Chave de `appProperties` (privada ao app) que marca, em cada arquivo do
 /// Drive, o NOME amigável do dispositivo que publicou aquela versão — usada na
@@ -67,12 +67,12 @@ pub const WATCHER_STOP_DEBOUNCE_TICKS: u32 = 2;
 pub const EMULATOR_STOP_SETTLE_MS: u64 = 3_000;
 
 /// Máximo de tentativas (com backoff exponencial) por chamada à API do Drive.
-pub const DRIVE_MAX_RETRIES: u32 = 3;
+pub const REMOTE_MAX_RETRIES: u32 = 3;
 
 /// Máximo de transferências simultâneas com o Drive. Elevado de 3 → 6 para
 /// encurtar o tempo total em coleções com muitos arquivos pequenos; o
 /// `send_with_retry` absorve eventuais 429/rateLimit com backoff.
-pub const DRIVE_MAX_CONCURRENT_TRANSFERS: usize = 6;
+pub const REMOTE_MAX_CONCURRENT_TRANSFERS: usize = 6;
 
 /// Teto de bytes em trânsito simultaneamente numa categoria, além do limite
 /// de contagem acima — um savestate de 500 MB não deve ocupar a mesma "vaga"
@@ -100,15 +100,15 @@ pub const MAX_DISK_WRITES: usize = 2;
 
 /// Acima deste tamanho o upload usa sessão resumable; abaixo, multipart — e o
 /// arquivo é elegível ao batch (a Batch API não suporta resumable).
-pub const DRIVE_SIMPLE_UPLOAD_MAX_BYTES: usize = 5 * 1024 * 1024;
+pub const REMOTE_SIMPLE_UPLOAD_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// Máximo de operações agrupadas num único request de batch (limite do Google).
-pub const DRIVE_BATCH_MAX_OPS: usize = 100;
+pub const REMOTE_BATCH_MAX_OPS: usize = 100;
 
 /// Mínimo de uploads novos elegíveis para valer a pena montar um batch. Abaixo
 /// disso, o caminho per-file concorrente já resolve sem o overhead do batch —
 /// o ganho do batch aparece no primeiro sync de coleções grandes.
-pub const DRIVE_BATCH_MIN_OPS: usize = 12;
+pub const REMOTE_BATCH_MIN_OPS: usize = 12;
 
 /// Prefixo de arquivo temporário de gravação atômica (temp + rename) no
 /// Windows: convenção comum de apps que fazem escrita segura ali (Office,

@@ -20,9 +20,9 @@ use super::diff::{self, CategoryPlan, LocalFile, PlannedOp};
 use super::storage::{FileLoc, LocalStorage};
 use super::{Layout, SyncCategory, SyncDirection, SyncProgress, SyncTarget};
 use crate::constants::{
-    DRIVE_BATCH_MAX_OPS, DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, DRIVE_MAX_CONCURRENT_TRANSFERS,
-    DRIVE_SIMPLE_UPLOAD_MAX_BYTES, MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS,
-    TRIGGER_MANUAL,
+    MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS, REMOTE_BATCH_MAX_OPS,
+    REMOTE_BATCH_MIN_OPS, REMOTE_MANIFEST_FILE, REMOTE_MAX_CONCURRENT_TRANSFERS,
+    REMOTE_SIMPLE_UPLOAD_MAX_BYTES, TRIGGER_MANUAL,
 };
 use crate::error::{AppError, AppResult};
 use crate::events::bus::{AppEvent, EventBus};
@@ -806,7 +806,7 @@ impl SyncEngine {
                 .await?;
             let folder_key = format!(
                 "{}/{}/{}",
-                crate::constants::DRIVE_ROOT_FOLDER,
+                crate::constants::REMOTE_ROOT_FOLDER,
                 target.label,
                 category.as_str()
             );
@@ -1036,7 +1036,7 @@ impl SyncEngine {
             // pela UI enquanto o sync corre (ver `sync::queue`).
             self.queue.load(&target.label, *category, plan);
             let transfers = async {
-                let workers = (0..DRIVE_MAX_CONCURRENT_TRANSFERS).map(|_| {
+                let workers = (0..REMOTE_MAX_CONCURRENT_TRANSFERS).map(|_| {
                     let (bytes_semaphore, ctx) = (&bytes_semaphore, &ctx);
                     async move {
                         let mut outcomes = Vec::new();
@@ -1588,7 +1588,7 @@ impl SyncEngine {
 
         // Poucos elegíveis: o overhead de montar o batch não compensa — deixa o
         // caminho per-file concorrente resolver.
-        if eligible.len() < DRIVE_BATCH_MIN_OPS {
+        if eligible.len() < REMOTE_BATCH_MIN_OPS {
             rest.extend(eligible);
             return rest;
         }
@@ -1615,7 +1615,7 @@ impl SyncEngine {
         // Entradas do manifest de todos os chunks, gravadas numa única
         // transação ao final — não uma por arquivo do batch.
         let mut synced = Vec::new();
-        for chunk in prepared.chunks(DRIVE_BATCH_MAX_OPS) {
+        for chunk in prepared.chunks(REMOTE_BATCH_MAX_OPS) {
             let ops: Vec<BatchUploadOp> = chunk.iter().map(|p| p.batch.clone()).collect();
             match remote_provider.upload_batch(ops).await {
                 Ok(files) if files.len() == chunk.len() => {
@@ -2230,7 +2230,7 @@ impl SyncEngine {
 
         let root_id = remote_provider.ensure_root().await?;
         match remote_provider
-            .find_child(&root_id, DRIVE_MANIFEST_FILE)
+            .find_child(&root_id, REMOTE_MANIFEST_FILE)
             .await?
         {
             Some(existing) => {
@@ -2240,7 +2240,7 @@ impl SyncEngine {
             }
             None => {
                 remote_provider
-                    .upload_new(&root_id, DRIVE_MANIFEST_FILE, bytes, now_ms, tag)
+                    .upload_new(&root_id, REMOTE_MANIFEST_FILE, bytes, now_ms, tag)
                     .await?;
             }
         }
@@ -2501,7 +2501,7 @@ fn is_batchable(op: &PlannedOp) -> bool {
         && op
             .local
             .as_ref()
-            .is_some_and(|l| l.size_bytes <= DRIVE_SIMPLE_UPLOAD_MAX_BYTES as i64)
+            .is_some_and(|l| l.size_bytes <= REMOTE_SIMPLE_UPLOAD_MAX_BYTES as i64)
 }
 
 /// `"a/b/c.bin"` → `(Some("a/b"), "c.bin")`; `"c.bin"` → `(None, "c.bin")`.

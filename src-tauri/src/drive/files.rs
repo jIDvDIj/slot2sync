@@ -324,7 +324,7 @@ impl DriveClient {
         Ok(file.to_remote(new_name.to_string()))
     }
 
-    /// Envia até `DRIVE_BATCH_MAX_OPS` arquivos novos e pequenos em um único
+    /// Envia até `REMOTE_BATCH_MAX_OPS` arquivos novos e pequenos em um único
     /// request `multipart/mixed`, reduzindo ~100× o número de chamadas HTTP no
     /// primeiro sync de coleções grandes. Retorna os `RemoteFile` na
     /// MESMA ordem das operações. Erro se o batch — ou qualquer sub-request —
