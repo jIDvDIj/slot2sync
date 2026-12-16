@@ -316,6 +316,13 @@ async fn connect_local_folder_impl(
 /// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
 /// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
 /// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
+/// OAuth providers this build can sign in to. Google is always listed, so a
+/// build without credentials still explains what is missing when tried.
+#[tauri::command]
+pub fn get_available_providers() -> Vec<ProviderKind> {
+    crate::auth::available_providers()
+}
+
 #[tauri::command]
 pub async fn get_auth_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<AuthStatus> {
     let status = get_auth_status_impl(&state).await?;
@@ -1522,6 +1529,14 @@ pub fn set_log_streaming(enabled: bool) {
 /// para bootstrap/orquestração, validado manualmente.
 #[cfg(all(test, desktop, not(windows)))]
 mod tests {
+    #[test]
+    fn the_provider_command_returns_the_build_list() {
+        assert_eq!(
+            super::get_available_providers(),
+            crate::auth::available_providers()
+        );
+    }
+
     use tauri::test::MockRuntime;
 
     use super::*;

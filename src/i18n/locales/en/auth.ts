@@ -2,7 +2,6 @@ export const auth = {
   login: {
     tagline: "Your saves on every device.",
     providerLabel: "Where to keep your saves",
-    comingSoon: "Coming Soon",
     folderPathLabel: "Folder",
     folderPathPlaceholder: "e.g. D:\\Slot2Sync or \\\\server\\share",
     chooseFolder: "Choose Folder",

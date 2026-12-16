@@ -5,7 +5,6 @@ export const auth: Localized<typeof AuthEn> = {
   login: {
     tagline: "Seus saves em todos os dispositivos.",
     providerLabel: "Onde guardar seus saves",
-    comingSoon: "Em breve",
     folderPathLabel: "Pasta",
     folderPathPlaceholder: "ex.: D:\\Slot2Sync ou \\\\servidor\\compartilhamento",
     chooseFolder: "Escolher pasta",
