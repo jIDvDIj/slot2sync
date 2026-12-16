@@ -890,3 +890,22 @@ mod tests {
         assert!(status.email.is_none());
     }
 }
+
+#[cfg(test)]
+mod provider_list_tests {
+    use super::*;
+
+    #[test]
+    fn google_comes_first_and_a_provider_without_oauth_is_never_listed() {
+        let providers = available_providers();
+
+        assert_eq!(providers.first(), Some(&ProviderKind::GoogleDrive));
+        assert!(!providers.contains(&ProviderKind::LocalFolder));
+        for kind in [ProviderKind::Dropbox, ProviderKind::OneDrive] {
+            assert_eq!(
+                providers.contains(&kind),
+                OAuthConfig::from_env(kind).is_some()
+            );
+        }
+    }
+}
