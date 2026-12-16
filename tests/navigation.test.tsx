@@ -59,9 +59,10 @@ async function systemBack() {
 const heading = () => document.querySelector("h1")?.textContent;
 const dialogOpen = () => document.querySelector("dialog[open]") !== null;
 
-afterEach(() => {
+afterEach(async () => {
   root?.unmount();
   root = null;
+  await settle();
   system.back = null;
   document.body.innerHTML = "";
   localStorage.clear();
