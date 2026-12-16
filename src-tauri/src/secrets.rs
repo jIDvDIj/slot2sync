@@ -310,6 +310,16 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_value_stays_usable_when_it_cannot_be_sealed() {
+        let db = Db::open_in_memory().unwrap();
+        let s = SqliteSecretStore::new(db.clone(), Arc::new(BusyCipher));
+        s.write_raw("k", "legacy-plain").unwrap();
+
+        assert_eq!(s.get("k").unwrap().as_deref(), Some("legacy-plain"));
+        assert_eq!(raw(&db, "k").as_deref(), Some("legacy-plain"));
+    }
+
+    #[test]
     fn passing_decrypt_failure_is_reported_and_keeps_the_secret() {
         let db = Db::open_in_memory().unwrap();
         store(&db, 7).set("k", "secret").unwrap();
