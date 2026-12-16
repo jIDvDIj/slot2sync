@@ -203,10 +203,7 @@ impl AuthManager {
         let (tokens, email) = self.authorize_flow.run(&self.http, config).await?;
 
         let status = self.finish_connect(tokens, email).await?;
-        tracing::info!(
-            email = status.email.as_deref().unwrap_or("?"),
-            "conectado ao provedor remoto"
-        );
+        tracing::info!("conectado ao provedor remoto");
         Ok(status)
     }
 
@@ -258,10 +255,7 @@ impl AuthManager {
             oauth::fetch_user_email(config.userinfo, &self.http, &tokens.access_token).await;
 
         let status = self.finish_connect(tokens, email).await?;
-        tracing::info!(
-            email = status.email.as_deref().unwrap_or("?"),
-            "conectado ao provedor remoto (mobile)"
-        );
+        tracing::info!("conectado ao provedor remoto (mobile)");
         Ok(status)
     }
 
@@ -339,9 +333,29 @@ impl AuthManager {
             Err(_) => {}
         }
         let tokens = refreshed?;
+        self.keep_rotated_token(&tokens, stored).await;
         self.cache_token(&tokens).await;
         tracing::debug!("access token renovado");
         Ok(tokens.access_token)
+    }
+
+    /// Microsoft replaces the refresh token on use. Failing to save it only
+    /// costs a new sign-in later, so it does not fail this request.
+    async fn keep_rotated_token(&self, tokens: &oauth::TokenResponse, stored: StoredAuth) {
+        let Some(rotated) = tokens.refresh_token.clone() else {
+            return;
+        };
+        if rotated == stored.refresh_token {
+            return;
+        }
+        let updated = StoredAuth {
+            refresh_token: rotated,
+            ..stored
+        };
+        let (secrets, key) = (self.secrets.clone(), self.keyring_key);
+        if let Err(err) = run_blocking(move || TokenStore::save(key, &updated, &*secrets)).await {
+            tracing::warn!(error = %err, "could not save the rotated refresh token");
+        }
     }
 
     /// Popula o access token em cache diretamente, sem OAuth — evita que os
@@ -1097,5 +1111,62 @@ mod disconnect_tests {
         forget_other_providers(ProviderKind::LocalFolder, &secrets).unwrap();
 
         assert_eq!(keys.map(|key| stored(key, &secrets)), [false, false, false]);
+    }
+}
+
+#[cfg(test)]
+mod refresh_rotation_tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::secrets::MemSecrets;
+
+    #[tokio::test]
+    async fn a_rotated_refresh_token_replaces_the_stored_one() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "access",
+                "refresh_token": "rotated",
+                "expires_in": 3600,
+            })))
+            .mount(&server)
+            .await;
+        let secrets = Arc::new(MemSecrets::default());
+        let auth = StoredAuth {
+            refresh_token: "original".into(),
+            email: Some("someone@example.com".into()),
+        };
+        TokenStore::save(KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY, &auth, &*secrets).unwrap();
+        let manager = AuthManager {
+            http: reqwest::Client::new(),
+            config: Some(OAuthConfig {
+                client_id: "id".into(),
+                auth_endpoint: String::new(),
+                token_endpoint: format!("{}/refresh", server.uri()),
+                scope: String::new(),
+                userinfo: oauth::UserinfoStrategy::MicrosoftGraph,
+                client_secret: None,
+                mobile_redirect: None,
+                revoke_endpoint: None,
+                extra_auth_params: &[],
+            }),
+            keyring_key: KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY,
+            cached: Default::default(),
+            secrets: secrets.clone(),
+            authorize_flow: Box::new(RealAuthorizeFlow),
+            needs_reauth: Default::default(),
+            test_fixed_token: Default::default(),
+        };
+
+        manager.access_token().await.unwrap();
+
+        let stored = TokenStore::load(KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY, &*secrets)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.refresh_token, "rotated");
+        assert_eq!(stored.email.as_deref(), Some("someone@example.com"));
     }
 }
