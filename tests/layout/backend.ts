@@ -53,6 +53,7 @@ export function mockBackend({ connected }: BackendOptions): void {
       dbSizeBytes: 1,
       pendingOpsCount: 1,
     },
+    get_available_providers: ["google_drive", "dropbox", "one_drive"],
     get_auth_status: { connected, email: `${LONG}@example.com`, needsReauth: connected },
     get_settings: {
       deviceName: LONG,

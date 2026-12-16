@@ -314,6 +314,7 @@ pub fn run() {
             #[cfg(desktop)]
             commands::connect_local_folder,
             commands::get_auth_status,
+            commands::get_available_providers,
             commands::disconnect_provider,
             commands::detect_emulator,
             commands::add_emulator,

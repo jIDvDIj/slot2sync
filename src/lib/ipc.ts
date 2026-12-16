@@ -23,6 +23,7 @@ import type {
   LogEntry,
   NotificationLevel,
   PendingOp,
+  ProviderKind,
   Settings,
   SyncCategories,
   SyncQueueSnapshot,
@@ -58,6 +59,11 @@ export function connectOneDrive(): Promise<AuthStatus> {
  */
 export function connectLocalFolder(path: string): Promise<AuthStatus> {
   return invoke<AuthStatus>("connect_local_folder", { path });
+}
+
+/** OAuth providers this build has a client for. */
+export function getAvailableProviders(): Promise<ProviderKind[]> {
+  return invoke<ProviderKind[]>("get_available_providers");
 }
 
 /** Consulta o status do provedor ativo sem disparar fluxo interativo. */

@@ -32,6 +32,18 @@ use crate::error::{AppError, AppResult};
 use crate::remote::ProviderKind;
 use crate::secrets::SecretStore;
 use oauth::OAuthConfig;
+
+/// Google is always listed, so a build without credentials still explains
+/// what is missing when tried.
+pub fn available_providers() -> Vec<ProviderKind> {
+    let optional = [ProviderKind::Dropbox, ProviderKind::OneDrive];
+    std::iter::once(ProviderKind::GoogleDrive)
+        .chain(optional.into_iter().filter(|&kind| {
+            OAuthConfig::from_env(kind)
+                .is_some_and(|config| !cfg!(mobile) || config.mobile_redirect.is_some())
+        }))
+        .collect()
+}
 pub(crate) use token_store::{StoredAuth, TokenStore};
 
 /// Obtenção de tokens + email via o fluxo interativo completo (navegador +
