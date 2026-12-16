@@ -43,6 +43,11 @@ pub const KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY: &str = "onedrive_refresh_token";
 /// Vive fora do SQLite de propósito: sobrevive à desinstalação do app e à
 /// limpeza do banco, ao contrário do nome amigável (`SETTING_DEVICE_NAME`).
 /// Prefixada com `slot2sync_` para não colidir com entradas de outros apps.
+/// Rejection code of `SecretCipherPlugin.kt` for a value that can never be
+/// decrypted again.
+#[cfg(any(mobile, test))]
+pub const SECRET_UNREADABLE_CODE: &str = "unreadable";
+
 pub const KEYRING_DEVICE_ID_KEY: &str = "slot2sync_device_id";
 
 /// Intervalo de polling do process watcher.
