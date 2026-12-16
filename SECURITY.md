@@ -6,7 +6,7 @@ Se você encontrou uma vulnerabilidade de segurança real no Slot2Sync (não
 um bug comum — use as Issues normais para isso), **não abra uma issue
 pública** detalhando como explorá-la.
 
-Em vez disso, use o [GitHub Security Advisories](../../security/advisories/new)
+Em vez disso, use o [GitHub Security Advisories](https://github.com/jIDvDIj/slot2sync/security/advisories/new)
 deste repositório para reportar de forma privada. Isso notifica diretamente
 o mantenedor sem expor detalhes de exploração publicamente antes de existir
 uma correção.

@@ -1,0 +1,23 @@
+# Accepted advisories, each with the reason it cannot be fixed by an update.
+# All of these report an unmaintained crate, not a known vulnerability.
+# Review them when ignoreUntil is reached.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "chrono is a direct dependency. No release fixes the notice; moving to another date library is a separate change."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-06-30
+reason = "zbus_names comes from zbus 5, pulled in by the Tauri plugins. It goes away when they move to zbus 6."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-06-30
+reason = "zvariant comes from zbus 5, pulled in by the Tauri plugins. It goes away when they move to zbus 6."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-06-30
+reason = "zvariant_derive comes from zbus 5, pulled in by the Tauri plugins. It goes away when they move to zbus 6."
