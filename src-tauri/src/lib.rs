@@ -17,6 +17,7 @@ mod locations;
 mod logs;
 mod onedrive;
 mod platform;
+mod platform_info;
 mod remote;
 #[cfg(mobile)]
 mod secret_cipher;
@@ -47,7 +48,8 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(platform_info::init());
 
     // Recursos só-desktop registrados no builder: autostart ("subir com o
     // sistema") e o fechar-esconde da janela (o app segue vivo na bandeja). No

@@ -48,6 +48,9 @@ pub const KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY: &str = "onedrive_refresh_token";
 #[cfg(any(mobile, test))]
 pub const SECRET_UNREADABLE_CODE: &str = "unreadable";
 
+/// Window global set before the frontend loads. (→ usePlatform.ts)
+pub const PLATFORM_MOBILE_GLOBAL: &str = "__SLOT2SYNC_MOBILE__";
+
 pub const KEYRING_DEVICE_ID_KEY: &str = "slot2sync_device_id";
 
 /// Intervalo de polling do process watcher.

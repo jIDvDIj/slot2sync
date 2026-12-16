@@ -1,16 +1,11 @@
-import { useEffect, useState } from "react";
+declare global {
+  interface Window {
+    /** Set by `platform_info.rs` before the page loads. */
+    __SLOT2SYNC_MOBILE__?: boolean;
+  }
+}
 
-import { healthCheck } from "../lib/ipc";
-
-/** Detecta a plataforma uma vez ao montar. Padrão `false` até a resposta chegar. */
+/** Platform the app runs on, known from the first render. */
 export function usePlatform() {
-  const [isMobile, setIsMobile] = useState(false);
-
-  useEffect(() => {
-    healthCheck()
-      .then((h) => setIsMobile(h.isMobile))
-      .catch(() => {});
-  }, []);
-
-  return { isMobile };
+  return { isMobile: window.__SLOT2SYNC_MOBILE__ === true };
 }
