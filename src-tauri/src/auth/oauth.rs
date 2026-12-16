@@ -1465,4 +1465,11 @@ mod deep_link_redirect_tests {
 
         assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
     }
+
+    #[tokio::test]
+    async fn a_closed_channel_ends_the_wait() {
+        let mut rx = redirects(&[]);
+
+        assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
+    }
 }
