@@ -1,13 +1,36 @@
 //! Inicialização exclusiva do ambiente mobile (Android / iOS).
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, Window, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::constants::{TRIGGER_BACKGROUND, TRIGGER_FOREGROUND};
+use crate::state::AppState;
 use crate::storage::db::Db;
 use crate::storage::settings;
+use crate::sync::SyncDirection;
 
 pub fn setup(_app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
+}
+
+/// Mobile has no process watcher or quit sync, so the app syncs when it comes
+/// back to the screen and uploads when it leaves it. These are window events:
+/// `app.listen` never receives them.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    let (direction, trigger) = match event {
+        WindowEvent::Resumed => (SyncDirection::Bidirectional, TRIGGER_FOREGROUND),
+        WindowEvent::Suspended => (SyncDirection::LocalToDrive, TRIGGER_BACKGROUND),
+        _ => return,
+    };
+    let Some(state) = window.try_state::<AppState>() else {
+        return;
+    };
+    let engine = state.engine.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(err) = engine.sync_all(direction, trigger).await {
+            tracing::warn!(error = %err, trigger, "lifecycle sync failed");
+        }
+    });
 }
 
 /// Shows the system permission dialog (Android 13+) when it is still allowed to.

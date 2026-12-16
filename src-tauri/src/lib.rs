@@ -80,7 +80,9 @@ pub fn run() {
             .plugin(sync::mobile_storage::init())
             .plugin(secret_cipher::init())
             .plugin(tauri_plugin_deep_link::init())
-            .plugin(tauri_plugin_opener::init());
+            .plugin(tauri_plugin_opener::init())
+            // Foreground and background sync triggers.
+            .on_window_event(platform::mobile::on_window_event);
     }
 
     builder
@@ -250,43 +252,6 @@ pub fn run() {
             )?;
             #[cfg(mobile)]
             platform::mobile::setup(app)?;
-
-            // Gatilhos mobile: foreground (app volta à tela) e background (app some).
-            // Substituem o process watcher e o sync de despedida do desktop.
-            #[cfg(mobile)]
-            {
-                use tauri::Listener;
-                let eng = engine.clone();
-                app.listen("tauri://resume", move |_| {
-                    let e = eng.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(err) = e
-                            .sync_all(
-                                sync::SyncDirection::Bidirectional,
-                                constants::TRIGGER_FOREGROUND,
-                            )
-                            .await
-                        {
-                            tracing::warn!(error = %err, "sync de foreground falhou");
-                        }
-                    });
-                });
-                let eng = engine.clone();
-                app.listen("tauri://pause", move |_| {
-                    let e = eng.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(err) = e
-                            .sync_all(
-                                sync::SyncDirection::LocalToDrive,
-                                constants::TRIGGER_BACKGROUND,
-                            )
-                            .await
-                        {
-                            tracing::warn!(error = %err, "sync de background falhou");
-                        }
-                    });
-                });
-            }
 
             // Retenção de backups: remove no startup as execuções de backup mais
             // antigas que o limite configurado (default 30 dias; 0 desativa).
