@@ -277,19 +277,23 @@ export function ConflictsPage({
               </label>
             ) : null}
             <div className="conflicts-bulk">
-              <Button disabled={applying} icon="cloud" onClick={() => fill("remote")}>
-                {selectedVisible.length > 0
-                  ? t("conflictsPage.bulkRemoteSelected", { count: selectedVisible.length })
-                  : t("conflictsPage.bulkRemote")}
-              </Button>
-              <Button disabled={applying} icon="laptop" onClick={() => fill("local")}>
-                {selectedVisible.length > 0
-                  ? t("conflictsPage.bulkLocalSelected", { count: selectedVisible.length })
-                  : t("conflictsPage.bulkLocal")}
-              </Button>
-              <Button variant="plain" disabled={applying} onClick={() => fill(null)}>
-                {t("conflictsPage.clearChoices")}
-              </Button>
+              {showChecks ? (
+                <>
+                  <Button disabled={applying} icon="cloud" onClick={() => fill("remote")}>
+                    {selectedVisible.length > 0
+                      ? t("conflictsPage.bulkRemoteSelected", { count: selectedVisible.length })
+                      : t("conflictsPage.bulkRemote")}
+                  </Button>
+                  <Button disabled={applying} icon="laptop" onClick={() => fill("local")}>
+                    {selectedVisible.length > 0
+                      ? t("conflictsPage.bulkLocalSelected", { count: selectedVisible.length })
+                      : t("conflictsPage.bulkLocal")}
+                  </Button>
+                  <Button variant="plain" disabled={applying} onClick={() => fill(null)}>
+                    {t("conflictsPage.clearChoices")}
+                  </Button>
+                </>
+              ) : null}
               {touchLayout ? (
                 <Button
                   variant="plain"

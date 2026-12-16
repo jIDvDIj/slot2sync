@@ -5,7 +5,6 @@ import { useEmulatorCategories } from "../../hooks/useEmulatorCategories";
 import { useEmulatorStats } from "../../hooks/useEmulatorStats";
 import { useEmulatorSummary } from "../../hooks/useEmulatorSummary";
 import { emulatorStatus } from "../../lib/emulatorStatus";
-import { formatBytes } from "../../lib/format";
 import { progressFraction } from "../../lib/progress";
 import { STATUS_PRESENTATION } from "../../lib/statusPresentation";
 import { formatRelativeTime } from "../../lib/time";
@@ -21,7 +20,6 @@ interface EmulatorTileProps {
   progress: SyncProgress | null;
   conflicts: number;
   pendingOps: PendingOp[];
-  gameCount: number;
   now: number;
   onOpen: () => void;
 }
@@ -32,7 +30,6 @@ export function EmulatorTile({
   progress,
   conflicts,
   pendingOps,
-  gameCount,
   now,
   onOpen,
 }: EmulatorTileProps) {
@@ -72,37 +69,6 @@ export function EmulatorTile({
       </span>
 
       <span className="emulator-tile-details" id={detailsId}>
-        <span className="emulator-tile-facts">
-          <span className="emulator-tile-fact">
-            <span className="emulator-tile-fact-label">
-              <Icon name="laptop" size={13} />
-              {t("overview.onThisDevice")}
-            </span>
-            <span className="emulator-tile-fact-value tabular">
-              {summary
-                ? t("overview.filesSize", {
-                    count: summary.localFiles,
-                    size: formatBytes(summary.localBytes),
-                  })
-                : "–"}
-            </span>
-          </span>
-          <span className="emulator-tile-fact">
-            <span className="emulator-tile-fact-label">
-              <Icon name="cloud" size={13} />
-              {t("overview.remote")}
-            </span>
-            <span className="emulator-tile-fact-value tabular">
-              {summary
-                ? t("overview.filesSize", {
-                    count: summary.remoteFiles,
-                    size: formatBytes(summary.remoteBytes),
-                  })
-                : "–"}
-            </span>
-          </span>
-        </span>
-
         {summary && summary.needSync > 0 ? (
           <span className="emulator-tile-warning">
             <Icon name="clock" size={13} />
@@ -118,9 +84,6 @@ export function EmulatorTile({
                 })
               : t("overview.neverSynced")}
           </span>
-          {gameCount > 0 ? (
-            <span className="tabular">{t("overview.games", { count: gameCount })}</span>
-          ) : null}
         </span>
       </span>
 

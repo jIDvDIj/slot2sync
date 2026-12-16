@@ -130,3 +130,31 @@ describe("Android system back", () => {
     expect(heading()).toBe("Overview");
   });
 });
+
+describe("leaner screens", () => {
+  it("opens a settings section as a subpage on a phone", async () => {
+    await open({ mobile: true });
+    await click(".tab-bar-item", 2);
+    expect(document.querySelector(".settings-panel")).toBeNull();
+    await click(".settings-list button", 1);
+    expect(heading()).toBe("Sync");
+    await systemBack();
+    expect(heading()).toBe("Settings");
+    await systemBack();
+    expect(heading()).toBe("Overview");
+  });
+
+  it("keeps the emulator details closed until asked", async () => {
+    await open({ mobile: false });
+    await click(".emulator-tile");
+    expect(document.querySelector<HTMLDetailsElement>("details.disclosure")?.open).toBe(false);
+  });
+
+  it("offers bulk conflict actions only in selection mode on a phone", async () => {
+    await open({ mobile: true });
+    await resolveConflicts();
+    expect(document.querySelectorAll(".conflicts-bulk button")).toHaveLength(1);
+    await click("button[aria-pressed]");
+    expect(document.querySelectorAll(".conflicts-bulk button").length).toBeGreaterThan(1);
+  });
+});

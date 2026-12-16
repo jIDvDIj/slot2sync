@@ -16,6 +16,7 @@ import {
 import type { DiscoveredEmulator, EmulatorProfile } from "../types/ipc";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
+import { Disclosure } from "./ui/Disclosure";
 import { EmptyState } from "./ui/EmptyState";
 import { Field, FormRow, FormSection, InlineStatus, TextField } from "./ui/Form";
 import { Spinner } from "./ui/Spinner";
@@ -401,20 +402,22 @@ function AddEmulatorContent({
               />
             ))}
           </FormSection>
-          <Field
-            label={t("addEmulator.ignoreLabel")}
-            htmlFor={`${nameId}-exclude`}
-            hint={t("addEmulator.ignoreHint")}
-          >
-            <TextField
-              id={`${nameId}-exclude`}
-              value={excludeText}
-              onChange={(e) => setExcludeText(e.target.value)}
-              placeholder={t("addEmulator.ignorePlaceholder")}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
+          <Disclosure label={t("common.advanced")}>
+            <Field
+              label={t("addEmulator.ignoreLabel")}
+              htmlFor={`${nameId}-exclude`}
+              hint={t("addEmulator.ignoreHint")}
+            >
+              <TextField
+                id={`${nameId}-exclude`}
+                value={excludeText}
+                onChange={(e) => setExcludeText(e.target.value)}
+                placeholder={t("addEmulator.ignorePlaceholder")}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </Field>
+          </Disclosure>
           <div className="add-emulator-actions">
             {manualIncomplete ? (
               <span className="add-emulator-hint">{t("addEmulator.manualIncomplete")}</span>
