@@ -20,6 +20,8 @@ export interface HealthStatus {
 export interface AuthStatus {
   connected: boolean;
   email: string | null;
+  /** The provider rejected the saved sign-in; syncing stays stopped until a new one. */
+  needsReauth: boolean;
 }
 
 /** `remote::ProviderKind` — qual provedor de storage está ativo */

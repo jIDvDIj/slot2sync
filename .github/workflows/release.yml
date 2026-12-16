@@ -430,7 +430,7 @@ jobs:
           prerelease: false
           # Publica o `latest.json` que o updater consulta, com a assinatura de
           # cada plataforma.
-          includeUpdaterJson: ${{ steps.updater.outputs.enabled == 'true' }}
+          uploadUpdaterJson: ${{ steps.updater.outputs.enabled == 'true' }}
           args: ${{ matrix.args }}
 
       # Proveniência SLSA assinada (Sigstore) para os instaladores publicados

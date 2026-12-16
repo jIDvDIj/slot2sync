@@ -43,6 +43,14 @@ pub const KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY: &str = "onedrive_refresh_token";
 /// Vive fora do SQLite de propósito: sobrevive à desinstalação do app e à
 /// limpeza do banco, ao contrário do nome amigável (`SETTING_DEVICE_NAME`).
 /// Prefixada com `slot2sync_` para não colidir com entradas de outros apps.
+/// Rejection code of `SecretCipherPlugin.kt` for a value that can never be
+/// decrypted again.
+#[cfg(any(mobile, test))]
+pub const SECRET_UNREADABLE_CODE: &str = "unreadable";
+
+/// Window global set before the frontend loads. (→ usePlatform.ts)
+pub const PLATFORM_MOBILE_GLOBAL: &str = "__SLOT2SYNC_MOBILE__";
+
 pub const KEYRING_DEVICE_ID_KEY: &str = "slot2sync_device_id";
 
 /// Intervalo de polling do process watcher.
@@ -155,6 +163,8 @@ pub const SETTING_TRIGGER_EMULATOR_STOP: &str = "trigger_emulator_stop";
 
 /// Nível de notificações nativas: all | errors_only | none (default: all).
 pub const SETTING_NOTIFICATION_LEVEL: &str = "notification_level";
+/// Set once the Android notification permission has been requested unprompted.
+pub const SETTING_NOTIFICATION_PERMISSION_ASKED: &str = "notification_permission_asked";
 
 /// Dias de retenção dos backups locais (0 = manter para sempre).
 pub const SETTING_BACKUP_RETENTION_DAYS: &str = "backup_retention_days";

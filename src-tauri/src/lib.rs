@@ -17,6 +17,7 @@ mod locations;
 mod logs;
 mod onedrive;
 mod platform;
+mod platform_info;
 mod remote;
 #[cfg(mobile)]
 mod secret_cipher;
@@ -47,7 +48,8 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(platform_info::init());
 
     // Recursos só-desktop registrados no builder: autostart ("subir com o
     // sistema") e o fechar-esconde da janela (o app segue vivo na bandeja). No
@@ -78,7 +80,9 @@ pub fn run() {
             .plugin(sync::mobile_storage::init())
             .plugin(secret_cipher::init())
             .plugin(tauri_plugin_deep_link::init())
-            .plugin(tauri_plugin_opener::init());
+            .plugin(tauri_plugin_opener::init())
+            // Foreground and background sync triggers.
+            .on_window_event(platform::mobile::on_window_event);
     }
 
     builder
@@ -248,43 +252,6 @@ pub fn run() {
             )?;
             #[cfg(mobile)]
             platform::mobile::setup(app)?;
-
-            // Gatilhos mobile: foreground (app volta à tela) e background (app some).
-            // Substituem o process watcher e o sync de despedida do desktop.
-            #[cfg(mobile)]
-            {
-                use tauri::Listener;
-                let eng = engine.clone();
-                app.listen("tauri://resume", move |_| {
-                    let e = eng.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(err) = e
-                            .sync_all(
-                                sync::SyncDirection::Bidirectional,
-                                constants::TRIGGER_FOREGROUND,
-                            )
-                            .await
-                        {
-                            tracing::warn!(error = %err, "sync de foreground falhou");
-                        }
-                    });
-                });
-                let eng = engine.clone();
-                app.listen("tauri://pause", move |_| {
-                    let e = eng.clone();
-                    tauri::async_runtime::spawn(async move {
-                        if let Err(err) = e
-                            .sync_all(
-                                sync::SyncDirection::LocalToDrive,
-                                constants::TRIGGER_BACKGROUND,
-                            )
-                            .await
-                        {
-                            tracing::warn!(error = %err, "sync de background falhou");
-                        }
-                    });
-                });
-            }
 
             // Retenção de backups: remove no startup as execuções de backup mais
             // antigas que o limite configurado (default 30 dias; 0 desativa).
@@ -528,7 +495,15 @@ fn spawn_event_bridge(
                     emit(&app, events::EVT_CONFLICT_RESOLVE_PROGRESS, &p)
                 }
                 AppEvent::SyncStateChanged(p) => emit(&app, events::EVT_SYNC_STATE_CHANGED, &p),
-                AppEvent::AuthStatus(p) => emit(&app, events::EVT_AUTH_STATUS, &*p),
+                AppEvent::AuthStatus(p) => {
+                    #[cfg(mobile)]
+                    if p.connected {
+                        use tauri::Manager;
+                        let db = app.state::<state::AppState>().db.clone();
+                        platform::mobile::request_notification_permission_once(app.clone(), db);
+                    }
+                    emit(&app, events::EVT_AUTH_STATUS, &*p)
+                }
                 AppEvent::EmulatorStatus { emulator, running } => emit(
                     &app,
                     events::EVT_EMULATOR_STATUS,

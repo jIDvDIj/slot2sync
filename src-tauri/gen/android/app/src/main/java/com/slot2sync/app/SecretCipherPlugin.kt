@@ -2,6 +2,7 @@ package com.slot2sync.app
 
 import android.app.Activity
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import app.tauri.annotation.Command
@@ -13,6 +14,7 @@ import app.tauri.plugin.Plugin
 import java.security.KeyStore
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -27,7 +29,11 @@ private const val TRANSFORMATION = "AES/GCM/NoPadding"
 private const val IV_BYTES = 12
 private const val TAG_BITS = 128
 
-private class CipherException(message: String) : Exception(message)
+// Mirrored by SECRET_UNREADABLE_CODE in constants.rs. The Rust side discards the
+// stored secret on this code, so it is only for values that can never be opened.
+private const val CODE_UNREADABLE = "unreadable"
+
+private class UnreadableValueException(message: String) : Exception(message)
 
 @InvokeArg
 class CipherArgs {
@@ -46,7 +52,13 @@ class SecretCipherPlugin(activity: Activity) : Plugin(activity) {
                 val args = invoke.parseArgs(CipherArgs::class.java)
                 invoke.resolve(JSObject().put("value", block(args.value)))
             } catch (e: Exception) {
-                invoke.reject("${invoke.command} failed: ${e.javaClass.simpleName}")
+                val unreadable = e is UnreadableValueException ||
+                    e is AEADBadTagException ||
+                    e is KeyPermanentlyInvalidatedException
+                invoke.reject(
+                    "${invoke.command} failed: ${e.javaClass.simpleName}",
+                    if (unreadable) CODE_UNREADABLE else null,
+                )
             }
         }
     }
@@ -84,9 +96,13 @@ class SecretCipherPlugin(activity: Activity) : Plugin(activity) {
     @Command
     fun decrypt(invoke: Invoke) = run(invoke) { encoded ->
         // Never generate a key here: a missing key means the value is unreadable.
-        val key = existingKey() ?: throw CipherException("no key")
-        val sealed = Base64.decode(encoded, Base64.NO_WRAP)
-        if (sealed.size <= IV_BYTES) throw CipherException("truncated value")
+        val key = existingKey() ?: throw UnreadableValueException("no key")
+        val sealed = try {
+            Base64.decode(encoded, Base64.NO_WRAP)
+        } catch (e: IllegalArgumentException) {
+            throw UnreadableValueException("not base64")
+        }
+        if (sealed.size <= IV_BYTES) throw UnreadableValueException("truncated value")
         val cipher = Cipher.getInstance(TRANSFORMATION).apply {
             init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, sealed, 0, IV_BYTES))
         }
