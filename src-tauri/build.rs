@@ -35,7 +35,16 @@ fn main() {
     }
     let dotenv = load_dotenv();
     check_google_deep_link(&dotenv);
+    align_for_16kb_pages();
     tauri_build::build()
+}
+
+/// Android devices with 16 KB memory pages need the library segments aligned to
+/// that size, and NDK r26 still defaults to 4 KB.
+fn align_for_16kb_pages() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
 }
 
 /// A Google mobile client whose scheme is missing from the deep-link config
