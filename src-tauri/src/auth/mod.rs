@@ -235,7 +235,7 @@ impl AuthManager {
     pub async fn connect_mobile<R: tauri::Runtime>(
         &self,
         app: &tauri::AppHandle<R>,
-        redirect_rx: tokio::sync::oneshot::Receiver<String>,
+        redirect_rx: tokio::sync::mpsc::Receiver<String>,
     ) -> AppResult<AuthStatus> {
         let config = self.config()?;
         let tokens =
