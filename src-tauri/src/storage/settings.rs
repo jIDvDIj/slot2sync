@@ -12,9 +12,9 @@ use crate::constants::{
     BACKUP_RETENTION_DAYS_DEFAULT, MAX_BACKUP_VERSIONS_DEFAULT, SCAN_INTERVAL_MINUTES_DEFAULT,
     SETTING_BACKUP_RETENTION_DAYS, SETTING_DEVICE_NAME, SETTING_DISMISSED_NOTICES,
     SETTING_DOWNLOAD_KBPS, SETTING_FOLDER_PROVIDER_PATH, SETTING_MAX_BACKUP_VERSIONS,
-    SETTING_NOTIFICATION_LEVEL, SETTING_SCAN_INTERVAL_MINUTES, SETTING_STORAGE_PROVIDER,
-    SETTING_TRIGGER_EMULATOR_START, SETTING_TRIGGER_EMULATOR_STOP, SETTING_TRIGGER_STARTUP,
-    SETTING_UPLOAD_KBPS,
+    SETTING_NOTIFICATION_LEVEL, SETTING_NOTIFICATION_PERMISSION_ASKED,
+    SETTING_SCAN_INTERVAL_MINUTES, SETTING_STORAGE_PROVIDER, SETTING_TRIGGER_EMULATOR_START,
+    SETTING_TRIGGER_EMULATOR_STOP, SETTING_TRIGGER_STARTUP, SETTING_UPLOAD_KBPS,
 };
 // Consumido apenas pelas funções de autostart (só-desktop).
 #[cfg(desktop)]
@@ -193,6 +193,26 @@ fn get_bool(conn: &Connection, key: &str, default: bool) -> AppResult<bool> {
 
 fn set_bool(conn: &Connection, key: &str, value: bool) -> AppResult<()> {
     set(conn, key, if value { "true" } else { "false" })
+}
+
+/// Returns `true` the one time the app should ask for the notification
+/// permission on its own: notifications are enabled and it has not asked yet.
+/// Asking again on every start would nag a user who already declined.
+#[cfg_attr(desktop, allow(dead_code))]
+pub fn claim_notification_permission_request(conn: &Connection) -> AppResult<bool> {
+    if !notification_level(conn)?.notifies_errors()
+        || get_bool(conn, SETTING_NOTIFICATION_PERMISSION_ASKED, false)?
+    {
+        return Ok(false);
+    }
+    set_bool(conn, SETTING_NOTIFICATION_PERMISSION_ASKED, true)?;
+    Ok(true)
+}
+
+/// Undoes the claim when the request could not be made.
+#[cfg_attr(desktop, allow(dead_code))]
+pub fn release_notification_permission_request(conn: &Connection) -> AppResult<()> {
+    delete(conn, SETTING_NOTIFICATION_PERMISSION_ASKED)
 }
 
 /// Lê todas as configurações, aplicando defaults para chaves ausentes.
@@ -457,6 +477,39 @@ mod tests {
             assert_eq!(notification_level(conn)?, NotificationLevel::ErrorsOnly);
             set_notification_level(conn, NotificationLevel::None)?;
             assert_eq!(load(conn)?.notification_level, NotificationLevel::None);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn notification_permission_is_claimed_only_once() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_sync(|conn| {
+            assert!(claim_notification_permission_request(conn)?);
+            assert!(!claim_notification_permission_request(conn)?);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn notification_permission_is_not_claimed_while_notifications_are_off() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_sync(|conn| {
+            set_notification_level(conn, NotificationLevel::None)?;
+            assert!(!claim_notification_permission_request(conn)?);
+            set_notification_level(conn, NotificationLevel::ErrorsOnly)?;
+            assert!(claim_notification_permission_request(conn)?);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn released_notification_permission_can_be_claimed_again() {
+        let db = Db::open_in_memory().unwrap();
+        db.with_sync(|conn| {
+            assert!(claim_notification_permission_request(conn)?);
+            release_notification_permission_request(conn)?;
+            assert!(claim_notification_permission_request(conn)?);
             Ok(())
         });
     }

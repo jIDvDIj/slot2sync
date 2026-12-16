@@ -528,7 +528,15 @@ fn spawn_event_bridge(
                     emit(&app, events::EVT_CONFLICT_RESOLVE_PROGRESS, &p)
                 }
                 AppEvent::SyncStateChanged(p) => emit(&app, events::EVT_SYNC_STATE_CHANGED, &p),
-                AppEvent::AuthStatus(p) => emit(&app, events::EVT_AUTH_STATUS, &*p),
+                AppEvent::AuthStatus(p) => {
+                    #[cfg(mobile)]
+                    if p.connected {
+                        use tauri::Manager;
+                        let db = app.state::<state::AppState>().db.clone();
+                        platform::mobile::request_notification_permission_once(app.clone(), db);
+                    }
+                    emit(&app, events::EVT_AUTH_STATUS, &*p)
+                }
                 AppEvent::EmulatorStatus { emulator, running } => emit(
                     &app,
                     events::EVT_EMULATOR_STATUS,

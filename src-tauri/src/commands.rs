@@ -317,8 +317,16 @@ async fn connect_local_folder_impl(
 /// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
 /// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
 #[tauri::command]
-pub async fn get_auth_status(state: State<'_, AppState>) -> AppResult<AuthStatus> {
-    get_auth_status_impl(&state).await
+pub async fn get_auth_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<AuthStatus> {
+    let status = get_auth_status_impl(&state).await?;
+    // Covers installs that signed in before the permission was requested.
+    #[cfg(mobile)]
+    if status.connected {
+        crate::platform::mobile::request_notification_permission_once(app, state.db.clone());
+    }
+    #[cfg(desktop)]
+    let _ = app;
+    Ok(status)
 }
 
 async fn get_auth_status_impl(state: &State<'_, AppState>) -> AppResult<AuthStatus> {
@@ -1123,6 +1131,7 @@ pub async fn set_scan_interval_minutes(state: State<'_, AppState>, minutes: u32)
 /// Define o nível de notificações nativas (all | errors_only | none).
 #[tauri::command]
 pub async fn set_notification_level(
+    app: AppHandle,
     state: State<'_, AppState>,
     level: NotificationLevel,
 ) -> AppResult<()> {
@@ -1131,6 +1140,12 @@ pub async fn set_notification_level(
         .with(move |conn| settings::set_notification_level(conn, level))
         .await?;
     state.settings.bump();
+    #[cfg(mobile)]
+    if level.notifies_errors() {
+        crate::platform::mobile::request_notification_permission(app);
+    }
+    #[cfg(desktop)]
+    let _ = app;
     Ok(())
 }
 
