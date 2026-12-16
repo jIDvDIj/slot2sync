@@ -23,7 +23,7 @@ use tokio::fs;
 use tokio::sync::Mutex;
 
 use crate::constants::{
-    DRIVE_CONFIG_FOLDER, DRIVE_ROOT_FOLDER, DRIVE_SAVES_FOLDER, DRIVE_STATES_FOLDER,
+    REMOTE_CONFIG_FOLDER, REMOTE_ROOT_FOLDER, REMOTE_SAVES_FOLDER, REMOTE_STATES_FOLDER,
 };
 use crate::error::{AppError, AppResult};
 use crate::remote::device_index::{DeviceEntry, DeviceIndex, INDEX_FILE_NAME};
@@ -137,16 +137,16 @@ fn unique_tmp_name(dest: &Path) -> String {
 
 fn category_dir_name(category: SyncCategory) -> &'static str {
     match category {
-        SyncCategory::Saves => DRIVE_SAVES_FOLDER,
-        SyncCategory::Savestates => DRIVE_STATES_FOLDER,
-        SyncCategory::Config => DRIVE_CONFIG_FOLDER,
+        SyncCategory::Saves => REMOTE_SAVES_FOLDER,
+        SyncCategory::Savestates => REMOTE_STATES_FOLDER,
+        SyncCategory::Config => REMOTE_CONFIG_FOLDER,
     }
 }
 
 #[async_trait]
 impl RemoteProvider for FolderProvider {
     async fn ensure_root(&self) -> AppResult<String> {
-        let path = self.root.join(DRIVE_ROOT_FOLDER);
+        let path = self.root.join(REMOTE_ROOT_FOLDER);
         fs::create_dir_all(&path).await?;
         Ok(path.to_string_lossy().into_owned())
     }
@@ -158,7 +158,7 @@ impl RemoteProvider for FolderProvider {
     ) -> AppResult<String> {
         let path = self
             .root
-            .join(DRIVE_ROOT_FOLDER)
+            .join(REMOTE_ROOT_FOLDER)
             .join(emulator)
             .join(category_dir_name(category));
         fs::create_dir_all(&path).await?;

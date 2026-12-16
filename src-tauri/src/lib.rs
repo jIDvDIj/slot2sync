@@ -72,7 +72,7 @@ pub fn run() {
     }
 
     // Plugins exclusivos do mobile:
-    // - deep-link: captura `slot2sync://oauth?code=...` de volta ao app (OAuth).
+    // - deep-link: receives the OAuth redirect on the provider's custom scheme.
     // - opener: abre o browser nativo (o crate `open` não funciona no sandbox Android).
     #[cfg(mobile)]
     {

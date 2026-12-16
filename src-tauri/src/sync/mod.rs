@@ -37,7 +37,7 @@ pub use layout::Layout;
 pub use storage::DesktopStorage;
 pub use storage::{FileLoc, LocalStorage};
 
-use crate::constants::{DRIVE_CONFIG_FOLDER, DRIVE_SAVES_FOLDER, DRIVE_STATES_FOLDER};
+use crate::constants::{REMOTE_CONFIG_FOLDER, REMOTE_SAVES_FOLDER, REMOTE_STATES_FOLDER};
 use crate::emulator::EmulatorProfile;
 
 fn bytes_to_hex(bytes: impl AsRef<[u8]>) -> String {
@@ -83,17 +83,17 @@ pub enum SyncCategory {
 impl SyncCategory {
     pub fn as_str(self) -> &'static str {
         match self {
-            SyncCategory::Saves => DRIVE_SAVES_FOLDER,
-            SyncCategory::Savestates => DRIVE_STATES_FOLDER,
-            SyncCategory::Config => DRIVE_CONFIG_FOLDER,
+            SyncCategory::Saves => REMOTE_SAVES_FOLDER,
+            SyncCategory::Savestates => REMOTE_STATES_FOLDER,
+            SyncCategory::Config => REMOTE_CONFIG_FOLDER,
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
-            DRIVE_SAVES_FOLDER => Some(SyncCategory::Saves),
-            DRIVE_STATES_FOLDER => Some(SyncCategory::Savestates),
-            DRIVE_CONFIG_FOLDER => Some(SyncCategory::Config),
+            REMOTE_SAVES_FOLDER => Some(SyncCategory::Saves),
+            REMOTE_STATES_FOLDER => Some(SyncCategory::Savestates),
+            REMOTE_CONFIG_FOLDER => Some(SyncCategory::Config),
             _ => None,
         }
     }

@@ -7,7 +7,7 @@
 use serde_json::json;
 
 use super::{DriveClient, DriveFile, FILE_FIELDS, FOLDER_MIME_TYPE};
-use crate::constants::DRIVE_ROOT_FOLDER;
+use crate::constants::REMOTE_ROOT_FOLDER;
 use crate::error::AppResult;
 use crate::sync::SyncCategory;
 
@@ -16,7 +16,7 @@ const MY_DRIVE_ROOT_ID: &str = "root";
 
 impl DriveClient {
     pub async fn ensure_root(&self) -> AppResult<String> {
-        self.ensure_folder_cached(MY_DRIVE_ROOT_ID, DRIVE_ROOT_FOLDER, DRIVE_ROOT_FOLDER)
+        self.ensure_folder_cached(MY_DRIVE_ROOT_ID, REMOTE_ROOT_FOLDER, REMOTE_ROOT_FOLDER)
             .await
     }
 
@@ -27,7 +27,7 @@ impl DriveClient {
         category: SyncCategory,
     ) -> AppResult<String> {
         let root_id = self.ensure_root().await?;
-        let emulator_key = format!("{DRIVE_ROOT_FOLDER}/{emulator}");
+        let emulator_key = format!("{REMOTE_ROOT_FOLDER}/{emulator}");
         let emulator_id = self
             .ensure_folder_cached(&root_id, emulator, &emulator_key)
             .await?;
