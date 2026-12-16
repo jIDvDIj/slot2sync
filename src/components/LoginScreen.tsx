@@ -5,13 +5,8 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import logo from "../assets/logo.png";
 import { usePlatform } from "../hooks/usePlatform";
 import { useErrorMessage } from "../lib/errors";
-import {
-  connectDropbox,
-  connectGoogleDrive,
-  connectLocalFolder,
-  connectOneDrive,
-  setDeviceName,
-} from "../lib/ipc";
+import { connectLocalFolder, setDeviceName } from "../lib/ipc";
+import { OAUTH_CONNECT, type OAuthProvider } from "../lib/oauthConnect";
 import { providerLabel } from "../lib/providerLabels";
 import type { AuthStatus, ProviderKind } from "../types/ipc";
 import { Button } from "./ui/Button";
@@ -30,13 +25,6 @@ export interface LoginScreenProps {
 }
 
 const OAUTH_PROVIDERS = ["google_drive", "dropbox", "one_drive"] as const;
-type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
-
-const OAUTH_CONNECT: Record<OAuthProvider, () => Promise<AuthStatus>> = {
-  google_drive: connectGoogleDrive,
-  dropbox: connectDropbox,
-  one_drive: connectOneDrive,
-};
 
 /**
  * Backend support exists but the external consoles have no credentials yet:

@@ -36,6 +36,10 @@ pub enum AppError {
     #[error("erro de autenticação: {0}")]
     Auth(String),
 
+    /// The provider rejected the stored credentials: only a new sign-in fixes it.
+    #[error("sign-in required: {0}")]
+    ReauthRequired(String),
+
     #[error("emulador não reconhecido em: {0}")]
     EmulatorNotDetected(String),
 
@@ -82,7 +86,7 @@ impl AppError {
             #[cfg(desktop)]
             AppError::Zip(_) => "zip",
             AppError::Serialization(_) => "serialization",
-            AppError::Auth(_) => "auth",
+            AppError::Auth(_) | AppError::ReauthRequired(_) => "auth",
             AppError::EmulatorNotDetected(_) => "emulator_not_detected",
             AppError::EmulatorExists(_) => "emulator_exists",
             AppError::FileBusy(_) => "file_busy",
@@ -116,6 +120,7 @@ impl AppError {
                 format!("existente: {existing}, chegando: {incoming}")
             }
             AppError::Auth(s)
+            | AppError::ReauthRequired(s)
             | AppError::EmulatorNotDetected(s)
             | AppError::EmulatorExists(s)
             | AppError::FileBusy(s)

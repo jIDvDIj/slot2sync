@@ -16,6 +16,7 @@ mod google_scheme;
 mod oauth;
 mod token_store;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -66,6 +67,7 @@ impl AuthorizeFlow for RealAuthorizeFlow {
 pub struct AuthStatus {
     pub connected: bool,
     pub email: Option<String>,
+    pub needs_reauth: bool,
 }
 
 impl AuthStatus {
@@ -73,6 +75,7 @@ impl AuthStatus {
         Self {
             connected: false,
             email: None,
+            needs_reauth: false,
         }
     }
 }
@@ -104,6 +107,7 @@ pub struct AuthManager {
     cached: RwLock<Option<CachedToken>>,
     secrets: Arc<dyn SecretStore>,
     authorize_flow: Box<dyn AuthorizeFlow>,
+    needs_reauth: AtomicBool,
     /// Token "sempre renovável" para testes de retry: quando setado, uma
     /// invalidação (401) é seguida por uma renovação sem OAuth real — os
     /// testes de `send_with_retry` não precisam mockar o endpoint do provedor.
@@ -132,6 +136,7 @@ impl AuthManager {
             cached: RwLock::new(None),
             secrets,
             authorize_flow: Box::new(RealAuthorizeFlow),
+            needs_reauth: AtomicBool::new(false),
             #[cfg(test)]
             test_fixed_token: RwLock::new(None),
         }
@@ -197,10 +202,12 @@ impl AuthManager {
         run_blocking(move || TokenStore::save(key, &stored, &*secrets)).await?;
 
         self.cache_token(&tokens).await;
+        self.needs_reauth.store(false, Ordering::SeqCst);
 
         Ok(AuthStatus {
             connected: true,
             email,
+            needs_reauth: false,
         })
     }
 
@@ -234,6 +241,7 @@ impl AuthManager {
             Some(auth) => AuthStatus {
                 connected: true,
                 email: auth.email,
+                needs_reauth: self.needs_reauth.load(Ordering::SeqCst),
             },
             None => AuthStatus::disconnected(),
         })
@@ -243,6 +251,7 @@ impl AuthManager {
         let (secrets, key) = (self.secrets.clone(), self.keyring_key);
         run_blocking(move || TokenStore::clear(key, &*secrets)).await?;
         *self.cached.write().await = None;
+        self.needs_reauth.store(false, Ordering::SeqCst);
         tracing::info!("desconectado do provedor remoto");
         Ok(AuthStatus::disconnected())
     }
@@ -271,7 +280,14 @@ impl AuthManager {
             .await?
             .ok_or_else(|| AppError::Auth("não conectado ao provedor remoto".into()))?;
 
-        let tokens = oauth::refresh_access_token(&self.http, config, &stored.refresh_token).await?;
+        let refreshed =
+            oauth::refresh_access_token(&self.http, config, &stored.refresh_token).await;
+        match &refreshed {
+            Ok(_) => self.needs_reauth.store(false, Ordering::SeqCst),
+            Err(AppError::ReauthRequired(_)) => self.needs_reauth.store(true, Ordering::SeqCst),
+            Err(_) => {}
+        }
+        let tokens = refreshed?;
         self.cache_token(&tokens).await;
         tracing::debug!("access token renovado");
         Ok(tokens.access_token)
@@ -388,6 +404,7 @@ mod tests {
             cached: tokio::sync::RwLock::new(None),
             secrets: secrets.clone(),
             authorize_flow: Box::new(flow),
+            needs_reauth: Default::default(),
             test_fixed_token: tokio::sync::RwLock::new(None),
         }
     }
@@ -406,6 +423,58 @@ mod tests {
             mobile_redirect: None,
             extra_auth_params: &[],
         }
+    }
+
+    async fn manager_with_stored_token(status: u16, body: &str) -> (AuthManager, MockServer) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refresh"))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .mount(&server)
+            .await;
+        let secrets = Arc::new(MemSecrets::default());
+        TokenStore::save(
+            KEYRING_GOOGLE_REFRESH_TOKEN_KEY,
+            &StoredAuth {
+                refresh_token: "stored".into(),
+                email: None,
+            },
+            &*secrets,
+        )
+        .unwrap();
+        let manager = manager_with_config(&secrets, Some(mock_config(&server.uri())));
+        (manager, server)
+    }
+
+    #[tokio::test]
+    async fn rejected_refresh_token_marks_the_status_as_needing_sign_in() {
+        let (m, _server) = manager_with_stored_token(400, r#"{"error":"invalid_grant"}"#).await;
+        assert!(!m.status().await.unwrap().needs_reauth);
+
+        m.access_token().await.unwrap_err();
+
+        let status = m.status().await.unwrap();
+        assert!(status.connected && status.needs_reauth);
+    }
+
+    #[tokio::test]
+    async fn successful_refresh_clears_the_sign_in_request() {
+        let (m, server) = manager_with_stored_token(401, "").await;
+        m.access_token().await.unwrap_err();
+
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(path("/refresh"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "access_token": "new", "expires_in": 3600 }),
+                ),
+            )
+            .mount(&server)
+            .await;
+        m.access_token().await.unwrap();
+
+        assert!(!m.status().await.unwrap().needs_reauth);
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@
 //! ao frontend. Falhas de rede/arquivo em uso vão para a fila offline.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -261,6 +261,7 @@ struct CategoryCtx {
 pub struct SyncEngine {
     db: Db,
     remote_provider: std::sync::RwLock<Option<Arc<dyn RemoteProvider>>>,
+    reauth_notified: AtomicBool,
     /// Saída do engine para o resto do app: eventos de UI e pedidos de
     /// notificação nativa. Substitui o `AppHandle` que antes obrigava este
     /// tipo a ser genérico sobre o runtime do Tauri. Ver [`crate::events::bus`].
@@ -323,6 +324,7 @@ impl SyncEngine {
         Self {
             db,
             remote_provider: std::sync::RwLock::new(remote_provider),
+            reauth_notified: AtomicBool::new(false),
             bus,
             last_sync,
             versioner: Arc::new(crate::versioning::FsVersioner::new(backup_dir.clone())),
@@ -412,6 +414,7 @@ impl SyncEngine {
     /// provedor ser configurado).
     pub fn set_remote_provider(&self, provider: Option<Arc<dyn RemoteProvider>>) {
         *self.remote_provider.write().unwrap() = provider;
+        self.reauth_notified.store(false, Ordering::SeqCst);
     }
 
     /// Provedor remoto ativo, ou erro se nenhum foi configurado ainda —
@@ -572,6 +575,7 @@ impl SyncEngine {
         let run_stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
 
         let mut summary = SyncSummary::default();
+        let mut reauth_required = false;
         for target in &targets {
             // Emulador com conflito pendente fica bloqueado até o usuário
             // resolver — nem manual nem automático sincroniza.
@@ -621,6 +625,7 @@ impl SyncEngine {
                         .await;
                 }
                 Err(err) => {
+                    reauth_required = matches!(err, AppError::ReauthRequired(_));
                     summary.failed += 1;
                     tracing::error!(emulador = %target.label, error = %err, "sync do emulador falhou");
                     self.transition(SyncState::Error(err.to_string()), Some(&target.label));
@@ -629,6 +634,10 @@ impl SyncEngine {
                         emulator: Some(target.label.clone()),
                         message: err.to_string(),
                     }));
+                    if reauth_required {
+                        self.request_reauth(notif);
+                        break;
+                    }
                     if notif.notifies_errors() {
                         self.notify_error(&target.label, &err.to_string());
                     }
@@ -638,8 +647,10 @@ impl SyncEngine {
 
         self.transition(SyncState::Idle, None);
 
-        if let Err(err) = self.publish_manifest_snapshot().await {
-            tracing::warn!(error = %err, "falha ao publicar sync_manifest.json no Drive");
+        if !reauth_required {
+            if let Err(err) = self.publish_manifest_snapshot().await {
+                tracing::warn!(error = %err, "falha ao publicar sync_manifest.json no Drive");
+            }
         }
 
         summary.duration_ms = started_at.elapsed().as_millis() as u64;
@@ -668,6 +679,23 @@ impl SyncEngine {
         }
         self.bus.publish(AppEvent::SyncCompleted(summary.clone()));
         Ok(summary)
+    }
+
+    /// The status event goes out on every run that hits it; the native
+    /// notification only once until the provider is set again.
+    fn request_reauth(&self, notif: NotificationLevel) {
+        self.bus
+            .publish(AppEvent::AuthStatus(Box::new(crate::auth::AuthStatus {
+                connected: true,
+                email: None,
+                needs_reauth: true,
+            })));
+        if notif.notifies_errors() && !self.reauth_notified.swap(true, Ordering::SeqCst) {
+            self.bus.notify(
+                "Slot2Sync: sign in again",
+                "Your storage provider no longer accepts the saved sign-in. Open the app to sign in again.",
+            );
+        }
     }
 
     /// Notificação nativa do SO de sync concluído (nível `all`).

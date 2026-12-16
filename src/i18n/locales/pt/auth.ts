@@ -28,5 +28,9 @@ export const auth: Localized<typeof AuthEn> = {
   account: {
     connected: "Conectado",
     disconnect: "Desconectar",
+    reauthTitle: "Faça login de novo para continuar sincronizando",
+    reauthBody:
+      "O {{provider}} não aceita mais o login salvo. A sincronização fica parada até você entrar de novo.",
+    signIn: "Fazer login",
   },
 };
