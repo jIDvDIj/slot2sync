@@ -29,6 +29,69 @@ const GOOGLE_MOBILE_CLIENT_ID: &str = "SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID";
 /// Set by the Tauri CLI from the merged config, `--config` included.
 const DEEP_LINK_CONFIG_ENV: &str = "TAURI_DEEP_LINK_PLUGIN_CONFIG";
 
+/// Commands the webview may call, each with its own permission in
+/// `capabilities/`. `tests/ipc_boundary.rs` keeps the lists in step.
+const APP_COMMANDS: &[&str] = &[
+    "health_check",
+    "connect_google_drive",
+    "connect_dropbox",
+    "connect_onedrive",
+    "connect_local_folder",
+    "get_auth_status",
+    "get_available_providers",
+    "disconnect_provider",
+    "detect_emulator",
+    "add_emulator",
+    "add_emulator_manual",
+    "discover_emulators",
+    "list_emulators",
+    "list_synced_games",
+    "get_emulator_stats",
+    "list_emulator_stats",
+    "get_emulator_summary",
+    "list_emulator_summaries",
+    "remove_emulator",
+    "sync_now",
+    "get_last_sync",
+    "get_settings",
+    "set_device_name",
+    "set_triggers",
+    "set_notification_level",
+    "set_backup_retention_days",
+    "set_scan_interval_minutes",
+    "set_max_backup_versions",
+    "set_bandwidth_limits",
+    "get_emulator_categories",
+    "set_emulator_categories",
+    "set_exclude_patterns",
+    "list_conflicts",
+    "resolve_conflict",
+    "resolve_conflicts",
+    "list_pending_ops",
+    "get_sync_queue",
+    "bring_to_front",
+    "get_sync_state",
+    "get_recent_errors",
+    "clear_errors",
+    "retry_pending_op",
+    "bump_pending_op",
+    "list_dismissed_notices",
+    "dismiss_notice",
+    "list_backups",
+    "check_for_updates",
+    "install_update",
+    "get_logs",
+    "set_log_streaming",
+    "list_file_versions",
+    "restore_version",
+    "pick_emulator_folder",
+    "detect_emulator_mobile",
+    "set_autostart",
+    "open_backup_folder",
+    "export_diagnostics",
+    "reveal_backup_path",
+];
+
 fn main() {
     for key in EMBEDDED_KEYS {
         println!("cargo:rerun-if-env-changed={key}");
@@ -36,7 +99,9 @@ fn main() {
     let dotenv = load_dotenv();
     check_google_deep_link(&dotenv);
     align_for_16kb_pages();
-    tauri_build::build()
+    let manifest = tauri_build::AppManifest::new().commands(APP_COMMANDS);
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
+        .expect("tauri build failed");
 }
 
 /// Android devices with 16 KB memory pages need the library segments aligned to
