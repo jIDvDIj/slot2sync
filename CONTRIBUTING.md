@@ -1,97 +1,96 @@
-# Contribuindo com o Slot2Sync
+# Contributing to Slot2Sync
 
-Obrigado pelo interesse em contribuir. Antes de abrir um PR, leia isto.
+Thank you for your interest. Please read this before opening a pull request.
 
-## Fluxo de contribuição
+## Workflow
 
-1. Faça um fork do repositório e trabalhe numa branch própria.
-2. Abra um Pull Request contra a `main`. Todo PR passa por CI (lint, format,
-   testes Rust em Windows/Linux, clippy, cargo-audit, cargo-deny, cobertura)
-   e exige aprovação do mantenedor antes de ser mesclado — inclusive PRs de
-   colaboradores frequentes.
-3. Siga [Conventional Commits](https://www.conventionalcommits.org/) nas
-   mensagens (`tipo(escopo): descrição`), em inglês. O escopo é o componente
-   afetado (`sync`, `auth`, `storage`, `drive`...); omita se a mudança não for
-   específica de um componente (build, docs). Se a mudança resolve uma issue
-   existente, referencie-a no corpo do PR (ex. `Closes #42`).
-4. Rode `sh scripts/install-hooks.sh` uma vez após clonar, para instalar os
-   hooks de validação de commit.
+1. Fork the repository and work on your own branch, created from `develop`.
+2. Open a pull request against `develop`. `main` only receives pull requests
+   from `develop`, and every push to it publishes a release.
+3. Every pull request goes through CI (lint, format, i18n key parity, frontend
+   tests, Rust tests on Windows and Linux, clippy, cargo-audit, cargo-deny,
+   coverage) and needs the maintainer's approval before being merged.
+4. Write commit messages following
+   [Conventional Commits](https://www.conventionalcommits.org/)
+   (`type(scope): description`), in English. The scope is the affected component
+   (`sync`, `auth`, `storage`, `drive`...); leave it out when the change is not
+   specific to one (build, docs). If the change resolves an issue, reference it
+   in the pull request body (for example `Closes #42`).
+5. Run `sh scripts/install-hooks.sh` once after cloning to install the commit
+   validation hooks.
 
-## Autoria
+New code, comments, tests and documentation are written in English. The
+exception is the interface text under `src/i18n/locales/pt/`.
 
-O `AUTHORS` é gerado a partir do git log (`sh scripts/update-authors.sh`),
-usando o nome e e-mail do seu `git config` — identidades duplicadas são
-unificadas via `.mailmap`. Não edite o arquivo manualmente.
+## Authorship
 
-## Credenciais do Google OAuth — use as suas, não peça as de produção
+`AUTHORS` is generated from the git log (`sh scripts/update-authors.sh`), using
+the name and email of your `git config`. Duplicate identities are merged through
+`.mailmap`. Do not edit the file by hand.
 
-O Slot2Sync se autentica no Google Drive via OAuth2 + PKCE. Para rodar e
-testar o fluxo de login **localmente**, você precisa do seu **próprio**
-OAuth Client ID do Google Cloud Console — nunca peça ou compartilhe o
-`client_id`/`client_secret` de produção do projeto.
+## Google OAuth credentials: use your own
 
-Passos:
+Slot2Sync signs in to Google Drive with OAuth2 and PKCE. To run and test the
+sign-in **locally** you need your **own** OAuth client ID from the Google Cloud
+Console. Never ask for or share the project's production `client_id` or
+`client_secret`.
 
-1. Crie um projeto no [Google Cloud Console](https://console.cloud.google.com/).
-2. Configure a tela de consentimento OAuth (tipo "Externo" está OK para
-   testes — o escopo usado, `drive.file`, é não-sensível e não exige
-   verificação do Google).
-3. Crie uma credencial OAuth do tipo **Aplicativo para computador** (Desktop
-   app) — é o mesmo tipo usado em produção no desktop. Não há URI de
-   redirecionamento a cadastrar: o loopback em `127.0.0.1` é implícito nesse
-   tipo de client, o que permite a porta efêmera que o app abre a cada login.
-   Para testar o fluxo mobile, crie também um client do tipo **Android** com o
-   pacote `com.slot2sync.app` e o SHA-1 do seu keystore de debug.
-4. Copie `.env.example` para `.env` na raiz do repositório e preencha
-   `SLOT2SYNC_GOOGLE_CLIENT_ID` e `SLOT2SYNC_GOOGLE_CLIENT_SECRET` com os
-   valores do seu client de teste (e `SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID`, se
-   for mexer no mobile). O secret do client desktop não é confidencial: ele
-   acompanha o binário porque o token endpoint do Google o exige mesmo com
-   PKCE.
-5. **Nunca** faça commit do seu `.env` — ele já está no `.gitignore`.
+1. Create a project in the [Google Cloud Console](https://console.cloud.google.com/).
+2. Configure the OAuth consent screen ("External" is fine for testing: the
+   `drive.file` scope is not sensitive and needs no verification by Google).
+3. Create an OAuth credential of type **Desktop app**, the same type used in
+   production on desktop. There is no redirect URI to register: the loopback on
+   `127.0.0.1` is implicit for this type, which allows the ephemeral port the
+   app opens at each sign-in. To test the mobile flow, also create an
+   **Android** client with the package `com.slot2sync.app` and the SHA-1 of your
+   debug keystore.
+4. Copy `.env.example` to `.env` at the repository root and fill in
+   `SLOT2SYNC_GOOGLE_CLIENT_ID` and `SLOT2SYNC_GOOGLE_CLIENT_SECRET` with your
+   test client (and `SLOT2SYNC_GOOGLE_MOBILE_CLIENT_ID` if you work on mobile).
+   The desktop client secret is not confidential: it ships with the binary
+   because Google's token endpoint requires it even with PKCE.
+5. **Never** commit your `.env`. It is already in `.gitignore`.
 
-Se seu PR não envolve o fluxo de autenticação, você pode rodar o app sem
-essas variáveis: ele inicia normalmente, só a conexão ao Drive fica
-indisponível.
+If your change does not involve sign-in, you can run the app without these
+variables: it starts normally and only the Drive connection is unavailable.
 
-## Build Android — tenha um JDK 17 instalado
+## Android builds need a JDK 17
 
-Só isso. Não configure `JAVA_HOME`: o repositório declara a JVM exigida em
-`src-tauri/gen/android/gradle/gradle-daemon-jvm.properties`, e o Gradle acha
-sozinho um JDK 17 instalado na máquina.
+That is all. Do not set `JAVA_HOME`: the repository declares the required JVM in
+`src-tauri/gen/android/gradle/gradle-daemon-jvm.properties`, and Gradle finds an
+installed JDK 17 by itself.
 
 ```powershell
 winget install EclipseAdoptium.Temurin.17.JDK
 ```
 
-A versão 17 é o mínimo e o padrão declarados pelo Android Gradle Plugin, e é a
-mesma que o job de release usa (`actions/setup-java` em
-`.github/workflows/release.yml`), então o build local exercita a combinação que
-vai gerar o APK publicado.
+Version 17 is the minimum and default declared by the Android Gradle Plugin, and
+the one the release job uses, so a local build exercises the same combination
+that produces the published APK.
 
-Por que o arquivo de critérios existe: o guia de pré-requisitos do Tauri manda
-apontar `JAVA_HOME` para o JBR que vem com o Android Studio, e nas versões
-atuais esse JBR é o Java 25, enquanto o wrapper deste projeto é o Gradle 8.14.3,
-que roda até o Java 24. Sem o arquivo, o build falha ao avaliar o
-`settings.gradle` com uma mensagem que não diz qual é o problema:
+The criteria file exists because the Tauri prerequisites guide tells you to
+point `JAVA_HOME` at the JBR bundled with Android Studio. In current versions
+that JBR is Java 25, while this project's Gradle wrapper (8.14.3) runs up to
+Java 24. Without the file, the build fails while evaluating `settings.gradle`
+with a message that does not name the problem:
 
 ```
 BUG! exception in phase 'semantic analysis' in source unit '_BuildScript_'
 Unsupported class file major version 69
 ```
 
-Toolchains do Java não resolveriam esse caso, porque configuram a compilação e
-não o processo que roda o Gradle. O que seleciona a JVM do daemon é o
-`JAVA_HOME` ou, com precedência sobre ele, esse arquivo de critérios.
+Java toolchains would not solve this, because they configure compilation and not
+the process running Gradle. The daemon JVM is chosen by `JAVA_HOME` or, taking
+precedence over it, by the criteria file.
 
-## O que NÃO fazer em um PR
+## What not to do in a pull request
 
-- Não altere `.github/workflows/*.yml`, `src-tauri/build.rs`,
-  `package.json` ou `Cargo.toml` "de passagem" dentro de um PR sobre outra
-  coisa — essas áreas exigem revisão extra por afetarem o pipeline de
-  build/release e o manuseio de credenciais.
-- Não commite arquivos gerados localmente (`src-tauri/gen/android/`
-  contém partes versionadas e partes ignoradas de propósito — veja o
-  `.gitignore` antes de forçar a inclusão de algo).
-- Não inclua segredos, tokens ou credenciais reais em código, testes ou
-  mensagens de commit, mesmo de exemplo.
+- Do not change `.github/workflows/*.yml`, `src-tauri/build.rs`, `package.json`
+  or `Cargo.toml` in passing, inside a pull request about something else. Those
+  files affect the build and release pipeline and the handling of credentials,
+  and get extra review.
+- Do not commit locally generated files. `src-tauri/gen/android/` has parts that
+  are versioned and parts ignored on purpose; check `.gitignore` before forcing
+  anything in.
+- Do not include real secrets, tokens or credentials in code, tests or commit
+  messages, not even as examples.
