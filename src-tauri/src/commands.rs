@@ -150,6 +150,14 @@ async fn activate_provider(
         *guard = auth;
     }
     state.engine.set_remote_provider(Some(remote));
+    let secrets = state.secrets.clone();
+    let forgotten = tauri::async_runtime::spawn_blocking(move || {
+        crate::auth::forget_other_providers(kind, &*secrets)
+    })
+    .await;
+    if !matches!(forgotten, Ok(Ok(()))) {
+        tracing::warn!("could not remove the sign-in of inactive providers");
+    }
     state
         .db
         .with(move |conn| settings::set_storage_provider(conn, kind))
@@ -157,7 +165,7 @@ async fn activate_provider(
 }
 
 /// Abre o navegador para o consentimento OAuth2 e aguarda a autorização.
-/// Desktop: TCP loopback (RFC 8252). Mobile: deep link `slot2sync://oauth`
+/// Desktop: TCP loopback (RFC 8252). Mobile: a custom scheme deep link
 /// (ver `connect_oauth_mobile`, compartilhado pelos três provedores OAuth).
 #[cfg(desktop)]
 #[tauri::command]
@@ -226,8 +234,7 @@ async fn connect_oauth_mobile(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<AuthStatus> {
-    use std::sync::Mutex;
-    use tokio::sync::oneshot;
+    use tokio::sync::mpsc;
 
     use crate::auth::deep_link;
 
@@ -242,15 +249,13 @@ async fn connect_oauth_mobile(
     // provedor completaria o fluxo errado.
     let expected_redirect = auth.mobile_redirect()?.to_string();
 
-    let (tx, rx) = oneshot::channel::<String>();
-    let tx = Mutex::new(Some(tx));
+    let (tx, rx) = mpsc::channel::<String>(8);
     let listener =
         deep_link::listen_until_dropped(&app, deep_link::DEEP_LINK_EVENT, move |event| {
             match deep_link::matching_redirect(event.payload(), &expected_redirect) {
                 Some(url) => {
-                    if let Some(sender) = tx.lock().unwrap().take() {
-                        let _ = sender.send(url);
-                    }
+                    // A full queue means a flood of forged redirects; dropping is fine.
+                    let _ = tx.try_send(url);
                 }
                 None => tracing::debug!("ignoring a deep link that is not this login's redirect"),
             }
@@ -316,6 +321,13 @@ async fn connect_local_folder_impl(
 /// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
 /// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
 /// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
+/// OAuth providers this build can sign in to. Google is always listed, so a
+/// build without credentials still explains what is missing when tried.
+#[tauri::command]
+pub fn get_available_providers() -> Vec<ProviderKind> {
+    crate::auth::available_providers()
+}
+
 #[tauri::command]
 pub async fn get_auth_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<AuthStatus> {
     let status = get_auth_status_impl(&state).await?;
@@ -1522,6 +1534,14 @@ pub fn set_log_streaming(enabled: bool) {
 /// para bootstrap/orquestração, validado manualmente.
 #[cfg(all(test, desktop, not(windows)))]
 mod tests {
+    #[test]
+    fn the_provider_command_returns_the_build_list() {
+        assert_eq!(
+            super::get_available_providers(),
+            crate::auth::available_providers()
+        );
+    }
+
     use tauri::test::MockRuntime;
 
     use super::*;

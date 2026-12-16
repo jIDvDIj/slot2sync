@@ -1,19 +1,18 @@
-import { useCallback, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 
 import logo from "../assets/logo.png";
 import { usePlatform } from "../hooks/usePlatform";
 import { useErrorMessage } from "../lib/errors";
-import { connectLocalFolder, setDeviceName } from "../lib/ipc";
-import { OAUTH_CONNECT, type OAuthProvider } from "../lib/oauthConnect";
+import { connectLocalFolder, getAvailableProviders, setDeviceName } from "../lib/ipc";
+import { OAUTH_CONNECT } from "../lib/oauthConnect";
 import { providerLabel } from "../lib/providerLabels";
 import type { AuthStatus, ProviderKind } from "../types/ipc";
 import { Button } from "./ui/Button";
 import { Field, InlineStatus, TextField } from "./ui/Form";
 import { Icon } from "./ui/Icon";
 import { Spinner } from "./ui/Spinner";
-import { StatusLabel } from "./ui/StatusLabel";
 
 import "./LoginScreen.css";
 
@@ -24,14 +23,6 @@ export interface LoginScreenProps {
   onConnected: (status: AuthStatus) => void;
 }
 
-const OAUTH_PROVIDERS = ["google_drive", "dropbox", "one_drive"] as const;
-
-/**
- * Backend support exists but the external consoles have no credentials yet:
- * shown disabled so people see what's coming without entering an OAuth flow that would fail.
- */
-const UNAVAILABLE_PROVIDERS = new Set<OAuthProvider>(["dropbox", "one_drive"]);
-
 export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
@@ -41,6 +32,7 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
   const [folderPath, setFolderPath] = useState("");
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [available, setAvailable] = useState<ProviderKind[]>(["google_drive"]);
   const folderId = useId();
   const deviceId = useId();
   const pickerLabelId = useId();
@@ -51,6 +43,10 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
     setPrevInitialDeviceName(initialDeviceName);
     setDevice((current) => current || initialDeviceName || "");
   }
+
+  useEffect(() => {
+    getAvailableProviders().then(setAvailable, () => {});
+  }, []);
 
   const isFolder = provider === "local_folder";
 
@@ -86,16 +82,7 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
     }
   };
 
-  const options: { kind: ProviderKind; hint: string; unavailable: boolean }[] = [
-    ...OAUTH_PROVIDERS.map((kind) => ({
-      kind,
-      hint: kind === "google_drive" ? t("login.googleDriveHint") : t("login.cloudHint"),
-      unavailable: UNAVAILABLE_PROVIDERS.has(kind),
-    })),
-    ...(isMobile
-      ? []
-      : [{ kind: "local_folder" as const, hint: t("login.localFolderHint"), unavailable: false }]),
-  ];
+  const options: ProviderKind[] = isMobile ? available : [...available, "local_folder"];
 
   return (
     <main className="login">
@@ -114,12 +101,11 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
               {t("login.providerLabel")}
             </legend>
             <div className="login-provider-group" role="radiogroup" aria-labelledby={pickerLabelId}>
-              {options.map(({ kind, hint, unavailable }) => (
+              {options.map((kind) => (
                 <label
                   key={kind}
                   className="login-provider"
                   data-selected={provider === kind || undefined}
-                  data-unavailable={unavailable || undefined}
                 >
                   <input
                     type="radio"
@@ -127,7 +113,6 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
                     className="login-provider-input"
                     value={kind}
                     checked={provider === kind}
-                    disabled={unavailable}
                     onChange={() => setProvider(kind)}
                   />
                   <Icon
@@ -137,13 +122,8 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
                   />
                   <span className="login-provider-text">
                     <span className="login-provider-name">{providerLabel(kind, t)}</span>
-                    <span className="login-provider-hint">{hint}</span>
                   </span>
-                  {unavailable ? (
-                    <StatusLabel icon="clock">{t("login.comingSoon")}</StatusLabel>
-                  ) : (
-                    <Icon name="check" size={16} className="login-provider-check" />
-                  )}
+                  <Icon name="check" size={16} className="login-provider-check" />
                 </label>
               ))}
             </div>
@@ -167,7 +147,7 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
             </Field>
           ) : null}
 
-          <Field label={t("device.nameLabel")} htmlFor={deviceId} hint={t("login.deviceHint")}>
+          <Field label={t("device.nameLabel")} htmlFor={deviceId}>
             <TextField
               id={deviceId}
               value={device}

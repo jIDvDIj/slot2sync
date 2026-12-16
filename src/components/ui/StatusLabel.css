@@ -2,14 +2,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  height: 20px;
-  padding: 0 var(--space-2);
+  min-height: 20px;
+  max-width: 100%;
+  padding: 2px var(--space-2);
   border-radius: var(--radius-pill);
   font-size: var(--text-caption);
-  line-height: 1;
+  line-height: 1.25;
   letter-spacing: var(--tracking-caption);
   font-weight: var(--weight-semibold);
-  white-space: nowrap;
   background: var(--color-fill);
   color: var(--color-label-secondary);
 }

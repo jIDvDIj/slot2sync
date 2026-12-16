@@ -12,6 +12,7 @@ import { InlineStatus, Select } from "../components/ui/Form";
 import { PageHeader } from "../components/ui/PageHeader";
 import { ProgressBar } from "../components/ui/ProgressBar";
 import { Spinner } from "../components/ui/Spinner";
+import { useBackStep } from "../hooks/useBackStep";
 import { useNow } from "../hooks/useNow";
 import { usePlatform } from "../hooks/usePlatform";
 import { useErrorMessage } from "../lib/errors";
@@ -73,6 +74,7 @@ export function ConflictsPage({
   const [failedKeys, setFailedKeys] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  useBackStep(touchLayout && selecting, () => setSelecting(false));
   const resultRef = useRef<HTMLDivElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
 
@@ -256,11 +258,7 @@ export function ConflictsPage({
           <span>{t("conflictsPage.loading")}</span>
         </div>
       ) : visible.length === 0 ? (
-        <EmptyState
-          icon="checkCircle"
-          title={t("conflictsPage.emptyTitle")}
-          message={t("conflictsPage.emptyMessage")}
-        />
+        <EmptyState icon="checkCircle" title={t("conflictsPage.emptyTitle")} />
       ) : (
         <>
           <div className="conflicts-toolbar">
@@ -279,19 +277,23 @@ export function ConflictsPage({
               </label>
             ) : null}
             <div className="conflicts-bulk">
-              <Button disabled={applying} icon="cloud" onClick={() => fill("remote")}>
-                {selectedVisible.length > 0
-                  ? t("conflictsPage.bulkRemoteSelected", { count: selectedVisible.length })
-                  : t("conflictsPage.bulkRemote")}
-              </Button>
-              <Button disabled={applying} icon="laptop" onClick={() => fill("local")}>
-                {selectedVisible.length > 0
-                  ? t("conflictsPage.bulkLocalSelected", { count: selectedVisible.length })
-                  : t("conflictsPage.bulkLocal")}
-              </Button>
-              <Button variant="plain" disabled={applying} onClick={() => fill(null)}>
-                {t("conflictsPage.clearChoices")}
-              </Button>
+              {showChecks ? (
+                <>
+                  <Button disabled={applying} icon="cloud" onClick={() => fill("remote")}>
+                    {selectedVisible.length > 0
+                      ? t("conflictsPage.bulkRemoteSelected", { count: selectedVisible.length })
+                      : t("conflictsPage.bulkRemote")}
+                  </Button>
+                  <Button disabled={applying} icon="laptop" onClick={() => fill("local")}>
+                    {selectedVisible.length > 0
+                      ? t("conflictsPage.bulkLocalSelected", { count: selectedVisible.length })
+                      : t("conflictsPage.bulkLocal")}
+                  </Button>
+                  <Button variant="plain" disabled={applying} onClick={() => fill(null)}>
+                    {t("conflictsPage.clearChoices")}
+                  </Button>
+                </>
+              ) : null}
               {touchLayout ? (
                 <Button
                   variant="plain"

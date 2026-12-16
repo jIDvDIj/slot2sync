@@ -3,6 +3,8 @@ import type { common as CommonEn } from "../en/common";
 
 export const common: Localized<typeof CommonEn> = {
   common: {
+    details: "Detalhes",
+    advanced: "Avançado",
     close: "Fechar",
     cancel: "Cancelar",
     add: "Adicionar",

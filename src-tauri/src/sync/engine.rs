@@ -20,8 +20,9 @@ use super::diff::{self, CategoryPlan, LocalFile, PlannedOp};
 use super::storage::{FileLoc, LocalStorage};
 use super::{Layout, SyncCategory, SyncDirection, SyncProgress, SyncTarget};
 use crate::constants::{
-    DRIVE_BATCH_MAX_OPS, DRIVE_BATCH_MIN_OPS, DRIVE_MANIFEST_FILE, DRIVE_MAX_CONCURRENT_TRANSFERS,
-    DRIVE_SIMPLE_UPLOAD_MAX_BYTES, MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS,
+    MAX_BYTES_IN_FLIGHT, MAX_DISK_WRITES, MAX_NETWORK_OPS, REMOTE_BATCH_MAX_OPS,
+    REMOTE_BATCH_MIN_OPS, REMOTE_MANIFEST_FILE, REMOTE_MAX_CONCURRENT_TRANSFERS,
+    REMOTE_SIMPLE_UPLOAD_MAX_BYTES, TRIGGER_MANUAL,
 };
 use crate::error::{AppError, AppResult};
 use crate::events::bus::{AppEvent, EventBus};
@@ -238,8 +239,6 @@ struct CategoryCtx {
     /// ID estável deste dispositivo (estampado nos uploads; alimenta a detecção
     /// de conflito entre dispositivos no primeiro sync).
     device_id: Option<String>,
-    /// Nível de notificação vigente (gating da notificação de conflito).
-    notif: NotificationLevel,
     /// Máximo de versões arquivadas por arquivo no histórico pré-download.
     max_versions: usize,
     total: u32,
@@ -254,6 +253,17 @@ struct CategoryCtx {
     last_file: std::sync::Mutex<String>,
 }
 
+fn failure_reason(code: &str) -> &'static str {
+    match code {
+        "network" => "network error",
+        "io" => "could not read or write files",
+        "auth" => "sign-in problem",
+        "insufficient_disk_space" => "not enough disk space",
+        "folder_not_mounted" => "the sync folder is not available",
+        _ => "sync error",
+    }
+}
+
 /// O storage remoto entra pelo trait [`RemoteProvider`] —
 /// `DriveClient`/`DropboxClient`/`OneDriveClient`/`FolderProvider` reais ou
 /// `MockDrive` em memória. Trocável em tempo de execução (troca de provedor
@@ -262,6 +272,10 @@ pub struct SyncEngine {
     db: Db,
     remote_provider: std::sync::RwLock<Option<Arc<dyn RemoteProvider>>>,
     reauth_notified: AtomicBool,
+    /// Last failure notified per emulator, so automatic syncs do not repeat it.
+    notified_failures: std::sync::Mutex<std::collections::HashMap<String, &'static str>>,
+    /// Conflicts recorded by the current run; runs are serialized by `running`.
+    run_conflicts: AtomicU32,
     /// Saída do engine para o resto do app: eventos de UI e pedidos de
     /// notificação nativa. Substitui o `AppHandle` que antes obrigava este
     /// tipo a ser genérico sobre o runtime do Tauri. Ver [`crate::events::bus`].
@@ -325,6 +339,8 @@ impl SyncEngine {
             db,
             remote_provider: std::sync::RwLock::new(remote_provider),
             reauth_notified: AtomicBool::new(false),
+            notified_failures: Default::default(),
+            run_conflicts: AtomicU32::new(0),
             bus,
             last_sync,
             versioner: Arc::new(crate::versioning::FsVersioner::new(backup_dir.clone())),
@@ -576,6 +592,9 @@ impl SyncEngine {
 
         let mut summary = SyncSummary::default();
         let mut reauth_required = false;
+        let mut failures: Vec<(String, &'static str)> = Vec::new();
+        let mut new_failure = false;
+        self.run_conflicts.store(0, Ordering::SeqCst);
         for target in &targets {
             // Emulador com conflito pendente fica bloqueado até o usuário
             // resolver — nem manual nem automático sincroniza.
@@ -610,12 +629,12 @@ impl SyncEngine {
                     &run_stamp,
                     device.as_deref(),
                     device_id.as_deref(),
-                    notif,
                     max_versions,
                 )
                 .await
             {
                 Ok(partial) => {
+                    self.notified_failures.lock().unwrap().remove(&target.label);
                     summary.merge(&partial);
                     let (emulator, at) =
                         (target.label.clone(), chrono::Utc::now().timestamp_millis());
@@ -638,9 +657,14 @@ impl SyncEngine {
                         self.request_reauth(notif);
                         break;
                     }
-                    if notif.notifies_errors() {
-                        self.notify_error(&target.label, &err.to_string());
-                    }
+                    let code = err.code();
+                    let previous = self
+                        .notified_failures
+                        .lock()
+                        .unwrap()
+                        .insert(target.label.clone(), code);
+                    new_failure |= previous != Some(code);
+                    failures.push((target.label.clone(), code));
                 }
             }
         }
@@ -665,9 +689,14 @@ impl SyncEngine {
             *guard = Some(last);
         }
 
-        // Notifica a conclusão só quando houve transferência — evita "sync
-        // concluído" repetido em syncs automáticos que nada fizeram.
-        if notif.notifies_info() && (summary.uploaded + summary.downloaded > 0) {
+        if !new_failure && trigger != TRIGGER_MANUAL {
+            failures.clear();
+        }
+        let conflicts = self.run_conflicts.load(Ordering::SeqCst);
+        if notif.notifies_errors() && (!failures.is_empty() || conflicts > 0) {
+            self.notify_problems(&failures, conflicts);
+        } else if notif.notifies_info() && (summary.uploaded + summary.downloaded > 0) {
+            // Only when something moved, so idle automatic syncs stay quiet.
             self.notify_completed(&summary);
         }
 
@@ -698,32 +727,38 @@ impl SyncEngine {
         }
     }
 
-    /// Notificação nativa do SO de sync concluído (nível `all`).
     fn notify_completed(&self, summary: &SyncSummary) {
         self.bus.notify(
-            "Slot2Sync — sincronização concluída",
+            "Slot2Sync: sync finished",
             format!(
-                "↑ {} enviados · ↓ {} baixados",
+                "{} uploaded, {} downloaded",
                 summary.uploaded, summary.downloaded
             ),
         );
     }
 
-    /// Notificação nativa do SO de conflito (gated pelo nível de notificação).
-    fn notify_conflict(&self, emulator: &str, rel_path: &str) {
-        self.bus.notify(
-            "Slot2Sync — conflito de sincronização",
-            format!("{emulator}: \"{rel_path}\" mudou nos dois lados. Resolva no app."),
-        );
-    }
-
-    /// Notificação nativa do SO para erro crítico de sync. Útil quando o
-    /// gatilho é automático (startup/watcher/shutdown) e a janela está oculta.
-    fn notify_error(&self, emulator: &str, message: &str) {
-        self.bus.notify(
-            "Slot2Sync — falha na sincronização",
-            format!("{emulator}: {message}"),
-        );
+    /// One notification per run. The raw error stays in the app: it carries
+    /// API URLs and folder IDs.
+    fn notify_problems(&self, failures: &[(String, &'static str)], conflicts: u32) {
+        let mut lines = Vec::new();
+        match failures {
+            [] => {}
+            [(emulator, code)] => lines.push(format!("{emulator}: {}.", failure_reason(code))),
+            _ => {
+                let names: Vec<&str> = failures.iter().map(|(name, _)| name.as_str()).collect();
+                lines.push(format!("{} could not sync.", names.join(", ")));
+            }
+        }
+        if conflicts > 0 {
+            lines.push(format!("Files changed on both sides: {conflicts}."));
+        }
+        lines.push("Open the app for details.".to_string());
+        let title = if failures.is_empty() {
+            "Slot2Sync: conflicts to resolve"
+        } else {
+            "Slot2Sync: sync failed"
+        };
+        self.bus.notify(title, lines.join(" "));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -734,7 +769,6 @@ impl SyncEngine {
         run_stamp: &str,
         device: Option<&str>,
         device_id: Option<&str>,
-        notif: NotificationLevel,
         max_versions: usize,
     ) -> AppResult<SyncSummary> {
         let mut summary = SyncSummary::default();
@@ -772,7 +806,7 @@ impl SyncEngine {
                 .await?;
             let folder_key = format!(
                 "{}/{}/{}",
-                crate::constants::DRIVE_ROOT_FOLDER,
+                crate::constants::REMOTE_ROOT_FOLDER,
                 target.label,
                 category.as_str()
             );
@@ -976,7 +1010,6 @@ impl SyncEngine {
                 ),
                 device: device.map(str::to_string),
                 device_id: device_id.map(str::to_string),
-                notif,
                 max_versions,
                 total: plan.len() as u32,
                 completed: AtomicU32::new(0),
@@ -1003,7 +1036,7 @@ impl SyncEngine {
             // pela UI enquanto o sync corre (ver `sync::queue`).
             self.queue.load(&target.label, *category, plan);
             let transfers = async {
-                let workers = (0..DRIVE_MAX_CONCURRENT_TRANSFERS).map(|_| {
+                let workers = (0..REMOTE_MAX_CONCURRENT_TRANSFERS).map(|_| {
                     let (bytes_semaphore, ctx) = (&bytes_semaphore, &ctx);
                     async move {
                         let mut outcomes = Vec::new();
@@ -1555,7 +1588,7 @@ impl SyncEngine {
 
         // Poucos elegíveis: o overhead de montar o batch não compensa — deixa o
         // caminho per-file concorrente resolver.
-        if eligible.len() < DRIVE_BATCH_MIN_OPS {
+        if eligible.len() < REMOTE_BATCH_MIN_OPS {
             rest.extend(eligible);
             return rest;
         }
@@ -1582,7 +1615,7 @@ impl SyncEngine {
         // Entradas do manifest de todos os chunks, gravadas numa única
         // transação ao final — não uma por arquivo do batch.
         let mut synced = Vec::new();
-        for chunk in prepared.chunks(DRIVE_BATCH_MAX_OPS) {
+        for chunk in prepared.chunks(REMOTE_BATCH_MAX_OPS) {
             let ops: Vec<BatchUploadOp> = chunk.iter().map(|p| p.batch.clone()).collect();
             match remote_provider.upload_batch(ops).await {
                 Ok(files) if files.len() == chunk.len() => {
@@ -2083,9 +2116,7 @@ impl SyncEngine {
         self.transition(SyncState::Conflict, Some(&ctx.emulator));
         self.bus
             .publish(AppEvent::SyncConflict(Box::new(conflict.clone())));
-        if ctx.notif.notifies_errors() {
-            self.notify_conflict(&ctx.emulator, &op.rel_path);
-        }
+        self.run_conflicts.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
@@ -2199,7 +2230,7 @@ impl SyncEngine {
 
         let root_id = remote_provider.ensure_root().await?;
         match remote_provider
-            .find_child(&root_id, DRIVE_MANIFEST_FILE)
+            .find_child(&root_id, REMOTE_MANIFEST_FILE)
             .await?
         {
             Some(existing) => {
@@ -2209,7 +2240,7 @@ impl SyncEngine {
             }
             None => {
                 remote_provider
-                    .upload_new(&root_id, DRIVE_MANIFEST_FILE, bytes, now_ms, tag)
+                    .upload_new(&root_id, REMOTE_MANIFEST_FILE, bytes, now_ms, tag)
                     .await?;
             }
         }
@@ -2470,7 +2501,7 @@ fn is_batchable(op: &PlannedOp) -> bool {
         && op
             .local
             .as_ref()
-            .is_some_and(|l| l.size_bytes <= DRIVE_SIMPLE_UPLOAD_MAX_BYTES as i64)
+            .is_some_and(|l| l.size_bytes <= REMOTE_SIMPLE_UPLOAD_MAX_BYTES as i64)
 }
 
 /// `"a/b/c.bin"` → `(Some("a/b"), "c.bin")`; `"c.bin"` → `(None, "c.bin")`.

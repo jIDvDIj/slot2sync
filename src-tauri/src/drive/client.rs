@@ -1,7 +1,7 @@
 //! Camada de transporte: toda chamada à API do Drive passa por
 //! `send_with_retry` (compartilhado com os demais provedores OAuth em
 //! `remote::http`) — backoff exponencial com jitter, no máximo
-//! `DRIVE_MAX_RETRIES` tentativas, renovação de token em 401 e tratamento
+//! `REMOTE_MAX_RETRIES` tentativas, renovação de token em 401 e tratamento
 //! de rate limit (429/403 *RateLimitExceeded*/5xx).
 
 use std::collections::HashMap;
@@ -11,7 +11,7 @@ use std::time::Instant;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::auth::AuthManager;
-use crate::constants::DRIVE_MAX_RETRIES;
+use crate::constants::REMOTE_MAX_RETRIES;
 use crate::error::AppResult;
 use crate::remote::http::{send_with_retry, RateLimiter};
 use crate::remote::RemoteFile;
@@ -156,7 +156,7 @@ impl DriveClient {
         send_with_retry(
             &self.auth,
             op_name,
-            DRIVE_MAX_RETRIES,
+            REMOTE_MAX_RETRIES,
             |status, body| {
                 status == reqwest::StatusCode::FORBIDDEN && body.contains("ateLimitExceeded")
             },
@@ -297,7 +297,7 @@ mod retry_tests {
         let server = MockServer::start().await;
         let client = client_against(&server).await;
 
-        // Sempre 503: as DRIVE_MAX_RETRIES tentativas se esgotam.
+        // Sempre 503: as REMOTE_MAX_RETRIES tentativas se esgotam.
         Mock::given(method("GET"))
             .and(path("/drive/v3/files/f1"))
             .respond_with(ResponseTemplate::new(503))

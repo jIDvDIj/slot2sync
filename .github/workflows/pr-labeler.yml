@@ -1,8 +1,9 @@
 name: PR labeler
 
-# pull_request_target gives fork PRs a write token; never check out PR code here.
+# GitHub blocks pull_request_target on public repositories unless a policy allows it,
+# so this runs on pull_request. Fork pull requests get a read-only token and are skipped.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -12,7 +13,7 @@ permissions:
 jobs:
   labels:
     name: Set labels
-    if: github.repository == 'jIDvDIj/slot2sync'
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7

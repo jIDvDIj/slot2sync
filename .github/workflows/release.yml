@@ -10,14 +10,17 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+# Read-only by default; each job asks for the write access it needs.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Calcula a próxima versão a partir dos commits (Conventional Commits) e cria a
   # tag UMA vez. Roda antes dos builds, que consomem o resultado via needs/outputs.
   version:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the release tag
     outputs:
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
@@ -280,9 +283,20 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Attest the APK build provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: ${{ env.APK_PATH }}
+
+      - name: Attach the provenance bundle to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          ASSET: Slot2Sync_${{ needs.version.outputs.version }}_android.intoto.jsonl
+        run: |
+          cp "$BUNDLE" "$ASSET"
+          gh release upload "$TAG" "$ASSET" --clobber
 
   release:
     needs: version
@@ -438,6 +452,7 @@ jobs:
       # sem correspondência nesta matriz específica são ignorados, desde que
       # ao menos um arquivo bata em algum deles.
       - name: Assinar proveniência de build (SLSA)
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
@@ -448,6 +463,17 @@ jobs:
             src-tauri/target/**/release/bundle/**/*.AppImage
             src-tauri/target/**/release/bundle/**/*.msi
             src-tauri/target/**/release/bundle/**/*.exe
+
+      - name: Attach the provenance bundle to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          ASSET: Slot2Sync_${{ needs.version.outputs.version }}_${{ matrix.platform }}.intoto.jsonl
+        run: |
+          cp "$BUNDLE" "$ASSET"
+          gh release upload "$TAG" "$ASSET" --clobber
 
   # One SHA256SUMS for every installer, for users who do not verify attestations.
   checksums:
@@ -467,6 +493,6 @@ jobs:
           mkdir assets
           gh release download "$TAG" --dir assets
           cd assets
-          rm -f SHA256SUMS latest.json ./*.sig
+          rm -f SHA256SUMS latest.json ./*.sig ./*.intoto.jsonl
           sha256sum -- * > ../SHA256SUMS
           gh release upload "$TAG" ../SHA256SUMS --clobber

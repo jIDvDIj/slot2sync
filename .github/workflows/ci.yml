@@ -43,6 +43,9 @@ jobs:
           node-version: lts/*
           cache: npm
 
+      - name: Verify the Gradle wrapper jar
+        uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
       - name: Install dependencies
         run: npm ci
 
@@ -67,6 +70,12 @@ jobs:
 
       - name: Build frontend
         run: npm run build
+
+      - name: Install the browser used by the layout tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Frontend tests
+        run: npm test
 
   # Testes Rust por SO — pega quebra específica de Windows antes da release.
   # (Toolchain beta ficou de fora de propósito: falso positivo de rustc beta
@@ -246,9 +255,32 @@ jobs:
   # Gatekeeper: único check a marcar como "required" na proteção de branch.
   # Agrega todos os jobs — adicionar/remover job no workflow exige atualizar
   # apenas o needs abaixo, sem mexer na configuração do GitHub.
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: nightly
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ./src-tauri/fuzz -> target
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      # A short smoke run: it catches a broken target and shallow regressions.
+      - name: Fuzz the remote path validation
+        working-directory: src-tauri
+        run: cargo +nightly fuzz run remote_path -- -max_total_time=60
+
   ci-passed:
     if: always()
-    needs: [changes, checks, test, clippy, android-check, audit, licenses, coverage, secrets]
+    needs: [changes, checks, test, clippy, android-check, audit, licenses, coverage, secrets, fuzz]
     runs-on: ubuntu-latest
     steps:
       - name: Verificar resultado de todos os jobs

@@ -94,7 +94,7 @@
   transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
-.login-provider:hover:not([data-unavailable]) {
+.login-provider:hover {
   background: var(--color-fill);
 }
 
@@ -119,11 +119,6 @@
   color: var(--color-accent-text);
 }
 
-.login-provider[data-unavailable] .login-provider-icon,
-.login-provider[data-unavailable] .login-provider-name {
-  color: var(--color-label-secondary);
-}
-
 .login-provider-text {
   flex: 1;
   min-width: 0;
@@ -133,12 +128,6 @@
 
 .login-provider-name {
   font-weight: var(--weight-medium);
-}
-
-.login-provider-hint {
-  font-size: var(--text-callout);
-  line-height: var(--leading-callout);
-  color: var(--color-label-secondary);
 }
 
 .login-provider-check {

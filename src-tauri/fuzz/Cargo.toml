@@ -1,0 +1,22 @@
+[package]
+name = "slot2sync-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "remote_path"
+path = "fuzz_targets/remote_path.rs"
+test = false
+doc = false
+bench = false
+
+# Detached from the app crate so that fuzzing does not build Tauri.
+[workspace]

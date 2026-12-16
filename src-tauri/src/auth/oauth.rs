@@ -39,6 +39,8 @@ const GOOGLE_SCOPE: &str = "openid email https://www.googleapis.com/auth/drive.f
 
 const DROPBOX_AUTH_ENDPOINT: &str = "https://www.dropbox.com/oauth2/authorize";
 const DROPBOX_TOKEN_ENDPOINT: &str = "https://api.dropboxapi.com/oauth2/token";
+const DROPBOX_REVOKE_ENDPOINT: &str = "https://api.dropboxapi.com/2/auth/token/revoke";
+const REVOKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Apps com "Scoped access" no App Console do Dropbox exigem que o token
 /// resultante carregue explicitamente cada escopo de conteúdo — omitir aqui
 /// gera um token só de leitura de conta, sem acesso a arquivo nenhum. A
@@ -56,6 +58,7 @@ const MICROSOFT_SCOPE: &str = "offline_access Files.ReadWrite.AppFolder User.Rea
 
 const LOOPBACK_HOST: &str = "127.0.0.1";
 const AUTH_FLOW_TIMEOUT: Duration = Duration::from_secs(300);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SUCCESS_PAGE: &str = "<!doctype html><html lang=\"pt-BR\"><meta charset=\"utf-8\">\
 <title>Slot2Sync</title><body style=\"font-family:sans-serif;text-align:center;padding-top:4rem\">\
@@ -89,7 +92,12 @@ macro_rules! embedded_env {
     ($key:literal) => {
         option_env!($key)
             .map(str::to_owned)
-            .or_else(|| std::env::var($key).ok())
+            // Release builds only trust what was embedded.
+            .or_else(|| {
+                cfg!(debug_assertions)
+                    .then(|| std::env::var($key).ok())
+                    .flatten()
+            })
     };
 }
 
@@ -110,6 +118,10 @@ pub struct OAuthConfig {
     /// SO devolve como deep link. `None` no desktop, onde o redirect é o
     /// loopback em `127.0.0.1` (ver `authorize_interactive`).
     pub mobile_redirect: Option<String>,
+    /// Endpoint that revokes only this device's sign-in. `None` for Google,
+    /// whose revocation drops the grant of every device, and for Microsoft,
+    /// which has none.
+    pub revoke_endpoint: Option<String>,
     /// Parâmetros extra da URL de autorização que pedem um refresh token —
     /// cada provedor tem sua própria convenção (Google: `access_type=offline`
     /// e `prompt=consent`; Dropbox: `token_access_type=offline`; Microsoft já
@@ -155,6 +167,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::GoogleOidc,
             client_secret,
             mobile_redirect,
+            revoke_endpoint: None,
             extra_auth_params: &[("access_type", "offline"), ("prompt", "consent")],
         })
     }
@@ -175,6 +188,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::DropboxAccount,
             client_secret: None,
             mobile_redirect,
+            revoke_endpoint: Some(DROPBOX_REVOKE_ENDPOINT.to_string()),
             extra_auth_params: &[("token_access_type", "offline")],
         })
     }
@@ -192,6 +206,7 @@ impl OAuthConfig {
             userinfo: UserinfoStrategy::MicrosoftGraph,
             client_secret: None,
             mobile_redirect: embedded_env!("SLOT2SYNC_ONEDRIVE_MOBILE_REDIRECT"),
+            revoke_endpoint: None,
             extra_auth_params: &[],
         })
     }
@@ -264,7 +279,8 @@ pub async fn authorize_interactive(
 
     open::that_detached(auth_url.as_str())
         .map_err(|e| AppError::Auth(format!("não foi possível abrir o navegador: {e}")))?;
-    tracing::info!(port, "aguardando autorização no navegador");
+    tracing::info!("waiting for authorization in the browser");
+    tracing::debug!(port, "loopback listening");
 
     let code = tokio::time::timeout(AUTH_FLOW_TIMEOUT, wait_for_code(&listener, &state))
         .await
@@ -284,7 +300,7 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
     http: &reqwest::Client,
     config: &OAuthConfig,
     app: &tauri::AppHandle<R>,
-    redirect_rx: tokio::sync::oneshot::Receiver<String>,
+    mut redirect_rx: tokio::sync::mpsc::Receiver<String>,
 ) -> AppResult<TokenResponse> {
     use tauri_plugin_opener::OpenerExt;
 
@@ -300,42 +316,61 @@ pub async fn authorize_interactive_mobile<R: tauri::Runtime>(
         .map_err(|e| AppError::Auth(format!("não foi possível abrir o navegador: {e}")))?;
     tracing::info!("aguardando autorização via deep link (redirect: {redirect_uri})");
 
-    let redirect_url = tokio::time::timeout(AUTH_FLOW_TIMEOUT, async {
-        redirect_rx
-            .await
-            .map_err(|_| AppError::Auth("canal de deep link fechado antes do redirect".into()))
-    })
+    let code = tokio::time::timeout(
+        AUTH_FLOW_TIMEOUT,
+        wait_for_redirect(&mut redirect_rx, &state),
+    )
     .await
-    .map_err(|_| AppError::Auth("tempo esgotado aguardando o deep link OAuth".into()))??;
-
-    let parsed = url::Url::parse(&redirect_url)
-        .map_err(|e| AppError::Auth(format!("deep link inválido: {e}")))?;
-
-    let mut code: Option<String> = None;
-    let mut recv_state: Option<String> = None;
-    let mut error: Option<String> = None;
-    for (k, v) in parsed.query_pairs() {
-        match k.as_ref() {
-            "code" => code = Some(v.into_owned()),
-            "state" => recv_state = Some(v.into_owned()),
-            "error" => error = Some(v.into_owned()),
-            _ => {}
-        }
-    }
-
-    if let Some(err) = error {
-        return Err(AppError::Auth(format!(
-            "autorização negada pelo provedor: {err}"
-        )));
-    }
-    if recv_state.as_deref() != Some(&state) {
-        return Err(AppError::Auth(
-            "state do deep link não confere (possível CSRF)".into(),
-        ));
-    }
-    let code = code.ok_or_else(|| AppError::Auth("deep link sem authorization code".into()))?;
+    .map_err(|_| AppError::Auth("timed out waiting for the OAuth deep link".into()))??;
 
     exchange_code(http, config, &code, &pkce.verifier, &redirect_uri).await
+}
+
+/// Any app can open our scheme, so a redirect that does not carry this
+/// login's `state` is ignored instead of ending the login.
+#[cfg(any(mobile, test))]
+async fn wait_for_redirect(
+    redirects: &mut tokio::sync::mpsc::Receiver<String>,
+    expected_state: &str,
+) -> AppResult<String> {
+    while let Some(redirect) = redirects.recv().await {
+        let Ok(url) = url::Url::parse(&redirect) else {
+            continue;
+        };
+        let param = |name: &str| {
+            url.query_pairs()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.into_owned())
+        };
+        if param("state").as_deref() != Some(expected_state) {
+            tracing::warn!("ignoring an OAuth redirect from another login");
+            continue;
+        }
+        if let Some(error) = param("error") {
+            return Err(AppError::Auth(format!(
+                "the provider refused the authorization: {error}"
+            )));
+        }
+        return param("code")
+            .ok_or_else(|| AppError::Auth("deep link without an authorization code".into()));
+    }
+    Err(AppError::Auth(
+        "the deep link channel closed before the redirect".into(),
+    ))
+}
+
+pub async fn revoke_token(
+    http: &reqwest::Client,
+    endpoint: &str,
+    access_token: &str,
+) -> AppResult<()> {
+    http.post(endpoint)
+        .bearer_auth(access_token)
+        .timeout(REVOKE_TIMEOUT)
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
 }
 
 /// Monta a URL de consentimento OAuth2+PKCE, com os parâmetros extras de cada
@@ -370,11 +405,19 @@ fn build_auth_url(
 /// Aceita conexões no listener até receber o redirect do OAuth (ignorando
 /// requisições alheias, ex.: favicon), valida o `state` e devolve o code.
 async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResult<String> {
+    let mut reading = tokio::task::JoinSet::new();
     loop {
-        let (mut stream, _) = listener.accept().await?;
-        let target = match read_request_target(&mut stream).await {
-            Ok(target) => target,
-            Err(_) => continue,
+        let (mut stream, target) = tokio::select! {
+            accepted = listener.accept() => {
+                let (mut stream, _) = accepted?;
+                reading.spawn(async move {
+                    let read = read_request_target(&mut stream);
+                    let target = tokio::time::timeout(REQUEST_TIMEOUT, read).await;
+                    (stream, target.ok().and_then(Result::ok))
+                });
+                continue;
+            }
+            Some(Ok((stream, Some(target)))) = reading.join_next() => (stream, target),
         };
 
         let Some(params) = parse_redirect_target(&target) else {
@@ -382,17 +425,17 @@ async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResul
             continue;
         };
 
+        // Any local program can reach the port: only this login's state ends it.
+        if params.state.as_deref() != Some(expected_state) {
+            respond(&mut stream, "400 Bad Request", ERROR_PAGE).await;
+            tracing::warn!("ignoring an OAuth redirect from another login");
+            continue;
+        }
         if let Some(error) = params.error {
             respond(&mut stream, "200 OK", ERROR_PAGE).await;
             return Err(AppError::Auth(format!(
-                "autorização negada pelo Google: {error}"
+                "the provider refused the authorization: {error}"
             )));
-        }
-        if params.state.as_deref() != Some(expected_state) {
-            respond(&mut stream, "400 Bad Request", ERROR_PAGE).await;
-            return Err(AppError::Auth(
-                "state do redirect não confere (possível CSRF)".into(),
-            ));
         }
         match params.code {
             Some(code) => {
@@ -411,8 +454,15 @@ async fn wait_for_code(listener: &TcpListener, expected_state: &str) -> AppResul
 
 async fn read_request_target(stream: &mut TcpStream) -> AppResult<String> {
     let mut buf = vec![0u8; 8192];
-    let n = stream.read(&mut buf).await?;
-    let request = String::from_utf8_lossy(&buf[..n]);
+    let mut len = 0;
+    while len < buf.len() {
+        let n = stream.read(&mut buf[len..]).await?;
+        len += n;
+        if n == 0 || buf[..len].windows(4).any(|end| end == b"\r\n\r\n") {
+            break;
+        }
+    }
+    let request = String::from_utf8_lossy(&buf[..len]);
     let first_line = request.lines().next().unwrap_or_default();
     Ok(first_line
         .split_whitespace()
@@ -688,6 +738,7 @@ mod tests {
             userinfo: UserinfoStrategy::DropboxAccount,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[("token_access_type", "offline")],
         };
         let url = build_auth_url(
@@ -719,6 +770,7 @@ mod tests {
             userinfo: UserinfoStrategy::GoogleOidc,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[],
         };
         let err = build_auth_url(&config, "http://127.0.0.1:1", "c", "s").unwrap_err();
@@ -892,6 +944,7 @@ mod tests {
             userinfo: UserinfoStrategy::MicrosoftGraph,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[],
         };
         let err = config.require_mobile_redirect().unwrap_err();
@@ -979,17 +1032,47 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_for_code_rejeita_state_divergente() {
+    async fn requests_with_another_state_do_not_end_the_login() {
         let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
 
-        let waiter = tokio::spawn(async move { wait_for_code(&listener, "state-esperado").await });
+        for forged in ["state=other&code=x", "error=access_denied"] {
+            let response = send_redirect(addr, forged).await;
+            assert!(response.starts_with("HTTP/1.1 400 Bad Request"), "{forged}");
+        }
+        send_redirect(addr, "state=expected&code=real").await;
 
-        let resp = send_redirect(addr, "state=state-errado&code=abc123").await;
-        assert!(resp.starts_with("HTTP/1.1 400 Bad Request"));
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
+    }
 
-        let err = waiter.await.unwrap().unwrap_err();
-        assert!(matches!(err, AppError::Auth(msg) if msg.contains("CSRF")));
+    #[tokio::test]
+    async fn a_silent_connection_does_not_block_the_redirect() {
+        let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
+
+        let _silent = TcpStream::connect(addr).await.unwrap();
+        let redirect = send_redirect(addr, "state=expected&code=real");
+        tokio::time::timeout(Duration::from_secs(3), redirect)
+            .await
+            .expect("the silent connection blocked the loopback");
+
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
+    }
+
+    #[tokio::test]
+    async fn a_request_split_in_two_packets_is_read_whole() {
+        let listener = TcpListener::bind((LOOPBACK_HOST, 0)).await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "expected").await });
+
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(b"GET /?state=expected&co").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        stream.write_all(b"de=real HTTP/1.1\r\n\r\n").await.unwrap();
+
+        assert_eq!(waiter.await.unwrap().unwrap(), "real");
     }
 
     #[tokio::test]
@@ -1028,6 +1111,7 @@ mod tests {
                 userinfo: UserinfoStrategy::DropboxAccount,
                 client_secret: client_secret.map(str::to_string),
                 mobile_redirect: None,
+                revoke_endpoint: None,
                 extra_auth_params: &[],
             }
         }
@@ -1414,5 +1498,57 @@ mod tests {
 
             assert_eq!(email, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod deep_link_redirect_tests {
+    use tokio::sync::mpsc;
+
+    use super::*;
+
+    fn redirects(urls: &[&str]) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel(8);
+        for url in urls {
+            tx.try_send(url.to_string()).unwrap();
+        }
+        rx
+    }
+
+    #[tokio::test]
+    async fn a_redirect_with_another_state_does_not_end_the_login() {
+        let mut rx = redirects(&[
+            "app://cb?code=forged&state=other",
+            "app://cb?error=access_denied",
+            "not a url",
+            "app://cb?code=real&state=expected",
+        ]);
+
+        let code = wait_for_redirect(&mut rx, "expected").await.unwrap();
+
+        assert_eq!(code, "real");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_from_the_provider_ends_the_login() {
+        let mut rx = redirects(&["app://cb?error=access_denied&state=expected"]);
+
+        let error = wait_for_redirect(&mut rx, "expected").await.unwrap_err();
+
+        assert!(error.to_string().contains("access_denied"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_redirect_without_a_code_is_an_error() {
+        let mut rx = redirects(&["app://cb?state=expected"]);
+
+        assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_closed_channel_ends_the_wait() {
+        let mut rx = redirects(&[]);
+
+        assert!(wait_for_redirect(&mut rx, "expected").await.is_err());
     }
 }

@@ -12,7 +12,7 @@ use std::sync::Mutex;
 use async_trait::async_trait;
 
 use super::DriveFile;
-use crate::constants::{DRIVE_APP_PROP_DEVICE, DRIVE_APP_PROP_DEVICE_ID, DRIVE_ROOT_FOLDER};
+use crate::constants::{DRIVE_APP_PROP_DEVICE, DRIVE_APP_PROP_DEVICE_ID, REMOTE_ROOT_FOLDER};
 use crate::error::{AppError, AppResult};
 use crate::remote::{BatchUploadOp, DeviceTag, RemoteFile, RemoteProvider};
 use crate::sync::SyncCategory;
@@ -151,7 +151,7 @@ impl MockDrive {
         mtime_ms: i64,
         device_id: Option<&str>,
     ) -> String {
-        let base_key = format!("{DRIVE_ROOT_FOLDER}/{emulator}/{}", category.as_str());
+        let base_key = format!("{REMOTE_ROOT_FOLDER}/{emulator}/{}", category.as_str());
         let (dir, name) = match rel_path.rsplit_once('/') {
             Some((dir, name)) => (Some(dir), name),
             None => (None, rel_path),
@@ -211,7 +211,7 @@ impl MockDrive {
     /// `(id da pasta-mãe, nome do arquivo)` de um caminho relativo à categoria.
     fn locate(&self, emulator: &str, category: SyncCategory, rel_path: &str) -> (String, String) {
         let key = format!(
-            "{DRIVE_ROOT_FOLDER}/{emulator}/{}/{rel_path}",
+            "{REMOTE_ROOT_FOLDER}/{emulator}/{}/{rel_path}",
             category.as_str()
         );
         let (dir, name) = key.rsplit_once('/').expect("caminho sem nome");
@@ -220,7 +220,7 @@ impl MockDrive {
 
     /// Arquivo direto na raiz `Slot2Sync/` (ex.: `sync_manifest.json`).
     pub fn root_file(&self, name: &str) -> Option<MockFile> {
-        let parent = Self::folder_id(DRIVE_ROOT_FOLDER);
+        let parent = Self::folder_id(REMOTE_ROOT_FOLDER);
         let state = self.state.lock().unwrap();
         state
             .files
@@ -246,7 +246,7 @@ fn to_drive_file(id: &str, file: &MockFile) -> DriveFile {
 #[async_trait]
 impl RemoteProvider for MockDrive {
     async fn ensure_root(&self) -> AppResult<String> {
-        Ok(self.ensure_chain(DRIVE_ROOT_FOLDER))
+        Ok(self.ensure_chain(REMOTE_ROOT_FOLDER))
     }
 
     async fn ensure_category_folder(
@@ -255,7 +255,7 @@ impl RemoteProvider for MockDrive {
         category: SyncCategory,
     ) -> AppResult<String> {
         Ok(self.ensure_chain(&format!(
-            "{DRIVE_ROOT_FOLDER}/{emulator}/{}",
+            "{REMOTE_ROOT_FOLDER}/{emulator}/{}",
             category.as_str()
         )))
     }

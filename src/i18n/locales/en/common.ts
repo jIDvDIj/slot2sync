@@ -1,5 +1,7 @@
 export const common = {
   common: {
+    details: "Details",
+    advanced: "Advanced",
     close: "Close",
     cancel: "Cancel",
     add: "Add",

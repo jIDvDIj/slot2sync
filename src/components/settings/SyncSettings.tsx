@@ -12,22 +12,18 @@ const TRIGGERS = [
   {
     key: "startup",
     labelKey: "settings.autoSync.startupLabel",
-    descriptionKey: "settings.autoSync.startupDescription",
   },
   {
     key: "emulatorStart",
     labelKey: "settings.autoSync.emulatorStartLabel",
-    descriptionKey: "settings.autoSync.emulatorStartDescription",
   },
   {
     key: "emulatorStop",
     labelKey: "settings.autoSync.emulatorStopLabel",
-    descriptionKey: "settings.autoSync.emulatorStopDescription",
   },
 ] as const satisfies readonly {
   key: keyof TriggerSettings;
   labelKey: string;
-  descriptionKey: string;
 }[];
 
 interface SyncSettingsProps {
@@ -35,6 +31,9 @@ interface SyncSettingsProps {
   onSaved: () => void;
   isMobile: boolean;
 }
+
+/** Phones cannot watch other apps, so the emulator triggers would do nothing there. */
+const MOBILE_TRIGGERS: ReadonlySet<keyof TriggerSettings> = new Set(["startup"]);
 
 export function SyncSettings({ settings, onSaved, isMobile }: SyncSettingsProps) {
   const { t } = useTranslation();
@@ -62,28 +61,25 @@ export function SyncSettings({ settings, onSaved, isMobile }: SyncSettingsProps)
       <FormSection
         title={t("settings.autoSync.title")}
         footer={
-          triggerError ? (
-            <InlineStatus tone="danger">{triggerError}</InlineStatus>
-          ) : (
-            t("settings.autoSync.footer")
-          )
+          triggerError ? <InlineStatus tone="danger">{triggerError}</InlineStatus> : undefined
         }
       >
-        {TRIGGERS.map(({ key, labelKey, descriptionKey }) => (
-          <FormRow
-            key={key}
-            label={t(labelKey)}
-            description={t(descriptionKey)}
-            htmlFor={`${baseId}-${key}`}
-            control={
-              <Switch
-                id={`${baseId}-${key}`}
-                checked={triggers[key]}
-                onCheckedChange={(enabled) => void toggleTrigger(key, enabled)}
-              />
-            }
-          />
-        ))}
+        {TRIGGERS.filter(({ key }) => !isMobile || MOBILE_TRIGGERS.has(key)).map(
+          ({ key, labelKey }) => (
+            <FormRow
+              key={key}
+              label={t(labelKey)}
+              htmlFor={`${baseId}-${key}`}
+              control={
+                <Switch
+                  id={`${baseId}-${key}`}
+                  checked={triggers[key]}
+                  onCheckedChange={(enabled) => void toggleTrigger(key, enabled)}
+                />
+              }
+            />
+          ),
+        )}
       </FormSection>
 
       {!isMobile ? (

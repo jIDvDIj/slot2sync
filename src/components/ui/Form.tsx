@@ -174,7 +174,6 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       style={{ "--segment-count": options.length, "--segment-index": index } as CSSProperties}
     >
-      <span className="segmented-thumb" aria-hidden="true" />
       {options.map((option, position) => (
         <button
           key={option.value}

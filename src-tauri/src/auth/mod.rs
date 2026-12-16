@@ -32,6 +32,24 @@ use crate::error::{AppError, AppResult};
 use crate::remote::ProviderKind;
 use crate::secrets::SecretStore;
 use oauth::OAuthConfig;
+
+/// Google is always listed, so a build without credentials still explains
+/// what is missing when tried.
+pub fn available_providers() -> Vec<ProviderKind> {
+    providers_with(cfg!(mobile), OAuthConfig::from_env)
+}
+
+fn providers_with(
+    mobile: bool,
+    config_for: impl Fn(ProviderKind) -> Option<OAuthConfig>,
+) -> Vec<ProviderKind> {
+    let optional = [ProviderKind::Dropbox, ProviderKind::OneDrive];
+    std::iter::once(ProviderKind::GoogleDrive)
+        .chain(optional.into_iter().filter(|&kind| {
+            config_for(kind).is_some_and(|config| !mobile || config.mobile_redirect.is_some())
+        }))
+        .collect()
+}
 pub(crate) use token_store::{StoredAuth, TokenStore};
 
 /// Obtenção de tokens + email via o fluxo interativo completo (navegador +
@@ -98,6 +116,20 @@ fn keyring_key(provider: ProviderKind) -> &'static str {
             unreachable!("LocalFolder não usa AuthManager (ProviderKind::is_oauth() == false)")
         }
     }
+}
+
+/// Drops the refresh tokens of every provider but the active one.
+pub fn forget_other_providers(active: ProviderKind, secrets: &dyn SecretStore) -> AppResult<()> {
+    for provider in [
+        ProviderKind::GoogleDrive,
+        ProviderKind::Dropbox,
+        ProviderKind::OneDrive,
+    ] {
+        if provider != active {
+            TokenStore::clear(keyring_key(provider), secrets)?;
+        }
+    }
+    Ok(())
 }
 
 pub struct AuthManager {
@@ -171,10 +203,7 @@ impl AuthManager {
         let (tokens, email) = self.authorize_flow.run(&self.http, config).await?;
 
         let status = self.finish_connect(tokens, email).await?;
-        tracing::info!(
-            email = status.email.as_deref().unwrap_or("?"),
-            "conectado ao provedor remoto"
-        );
+        tracing::info!("conectado ao provedor remoto");
         Ok(status)
     }
 
@@ -217,7 +246,7 @@ impl AuthManager {
     pub async fn connect_mobile<R: tauri::Runtime>(
         &self,
         app: &tauri::AppHandle<R>,
-        redirect_rx: tokio::sync::oneshot::Receiver<String>,
+        redirect_rx: tokio::sync::mpsc::Receiver<String>,
     ) -> AppResult<AuthStatus> {
         let config = self.config()?;
         let tokens =
@@ -226,10 +255,7 @@ impl AuthManager {
             oauth::fetch_user_email(config.userinfo, &self.http, &tokens.access_token).await;
 
         let status = self.finish_connect(tokens, email).await?;
-        tracing::info!(
-            email = status.email.as_deref().unwrap_or("?"),
-            "conectado ao provedor remoto (mobile)"
-        );
+        tracing::info!("conectado ao provedor remoto (mobile)");
         Ok(status)
     }
 
@@ -248,12 +274,31 @@ impl AuthManager {
     }
 
     pub async fn disconnect(&self) -> AppResult<AuthStatus> {
+        self.revoke().await;
         let (secrets, key) = (self.secrets.clone(), self.keyring_key);
         run_blocking(move || TokenStore::clear(key, &*secrets)).await?;
         *self.cached.write().await = None;
         self.needs_reauth.store(false, Ordering::SeqCst);
         tracing::info!("desconectado do provedor remoto");
         Ok(AuthStatus::disconnected())
+    }
+
+    /// Best effort: being offline must not keep the user signed in.
+    async fn revoke(&self) {
+        let Some(endpoint) = self
+            .config
+            .as_ref()
+            .and_then(|config| config.revoke_endpoint.as_deref())
+        else {
+            return;
+        };
+        let revoked = match self.access_token().await {
+            Ok(token) => oauth::revoke_token(&self.http, endpoint, &token).await,
+            Err(err) => Err(err),
+        };
+        if let Err(err) = revoked {
+            tracing::warn!(error = %err, "could not revoke the token at the provider");
+        }
     }
 
     /// Access token válido, renovando automaticamente quando necessário.
@@ -288,9 +333,29 @@ impl AuthManager {
             Err(_) => {}
         }
         let tokens = refreshed?;
+        self.keep_rotated_token(&tokens, stored).await;
         self.cache_token(&tokens).await;
         tracing::debug!("access token renovado");
         Ok(tokens.access_token)
+    }
+
+    /// Microsoft replaces the refresh token on use. Failing to save it only
+    /// costs a new sign-in later, so it does not fail this request.
+    async fn keep_rotated_token(&self, tokens: &oauth::TokenResponse, stored: StoredAuth) {
+        let Some(rotated) = tokens.refresh_token.clone() else {
+            return;
+        };
+        if rotated == stored.refresh_token {
+            return;
+        }
+        let updated = StoredAuth {
+            refresh_token: rotated,
+            ..stored
+        };
+        let (secrets, key) = (self.secrets.clone(), self.keyring_key);
+        if let Err(err) = run_blocking(move || TokenStore::save(key, &updated, &*secrets)).await {
+            tracing::warn!(error = %err, "could not save the rotated refresh token");
+        }
     }
 
     /// Popula o access token em cache diretamente, sem OAuth — evita que os
@@ -421,6 +486,7 @@ mod tests {
             userinfo: super::oauth::UserinfoStrategy::GoogleOidc,
             client_secret: None,
             mobile_redirect: None,
+            revoke_endpoint: None,
             extra_auth_params: &[],
         }
     }
@@ -876,5 +942,231 @@ mod tests {
 
         assert!(status.connected);
         assert!(status.email.is_none());
+    }
+}
+
+#[cfg(test)]
+mod provider_list_tests {
+    use super::*;
+
+    fn config(mobile_redirect: Option<&str>) -> OAuthConfig {
+        OAuthConfig {
+            client_id: "id".into(),
+            auth_endpoint: String::new(),
+            token_endpoint: String::new(),
+            scope: String::new(),
+            userinfo: oauth::UserinfoStrategy::GoogleOidc,
+            client_secret: None,
+            mobile_redirect: mobile_redirect.map(str::to_string),
+            revoke_endpoint: None,
+            extra_auth_params: &[],
+        }
+    }
+
+    /// Dropbox has a mobile redirect, OneDrive does not.
+    fn both(kind: ProviderKind) -> Option<OAuthConfig> {
+        Some(config(
+            (kind == ProviderKind::Dropbox).then_some("app://cb"),
+        ))
+    }
+
+    #[test]
+    fn google_is_listed_even_without_any_client() {
+        assert_eq!(
+            providers_with(false, |_| None),
+            vec![ProviderKind::GoogleDrive]
+        );
+    }
+
+    #[test]
+    fn a_provider_with_a_client_is_listed_on_desktop() {
+        assert_eq!(
+            providers_with(false, both),
+            vec![
+                ProviderKind::GoogleDrive,
+                ProviderKind::Dropbox,
+                ProviderKind::OneDrive
+            ]
+        );
+    }
+
+    #[test]
+    fn a_phone_also_needs_the_mobile_redirect() {
+        assert_eq!(
+            providers_with(true, both),
+            vec![ProviderKind::GoogleDrive, ProviderKind::Dropbox]
+        );
+    }
+
+    #[test]
+    fn the_build_list_starts_with_google() {
+        assert_eq!(
+            available_providers().first(),
+            Some(&ProviderKind::GoogleDrive)
+        );
+    }
+}
+
+#[cfg(test)]
+mod disconnect_tests {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::secrets::MemSecrets;
+
+    fn save(key: &str, secrets: &MemSecrets) {
+        let auth = StoredAuth {
+            refresh_token: "stored".into(),
+            email: None,
+        };
+        TokenStore::save(key, &auth, secrets).unwrap();
+    }
+
+    async fn manager(server: &MockServer, secrets: &Arc<MemSecrets>) -> AuthManager {
+        Mock::given(method("POST"))
+            .and(path("/refresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "fresh",
+                "expires_in": 3600,
+            })))
+            .mount(server)
+            .await;
+        save(KEYRING_DROPBOX_REFRESH_TOKEN_KEY, secrets);
+        AuthManager {
+            http: reqwest::Client::new(),
+            config: Some(OAuthConfig {
+                client_id: "id".into(),
+                auth_endpoint: String::new(),
+                token_endpoint: format!("{}/refresh", server.uri()),
+                scope: String::new(),
+                userinfo: oauth::UserinfoStrategy::DropboxAccount,
+                client_secret: None,
+                mobile_redirect: None,
+                revoke_endpoint: Some(format!("{}/revoke", server.uri())),
+                extra_auth_params: &[],
+            }),
+            keyring_key: KEYRING_DROPBOX_REFRESH_TOKEN_KEY,
+            cached: Default::default(),
+            secrets: secrets.clone(),
+            authorize_flow: Box::new(RealAuthorizeFlow),
+            needs_reauth: Default::default(),
+            test_fixed_token: Default::default(),
+        }
+    }
+
+    fn stored(key: &str, secrets: &MemSecrets) -> bool {
+        TokenStore::load(key, secrets).unwrap().is_some()
+    }
+
+    #[tokio::test]
+    async fn disconnect_revokes_the_token_and_forgets_it() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .and(header("authorization", "Bearer fresh"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let secrets = Arc::new(MemSecrets::default());
+
+        manager(&server, &secrets).await.disconnect().await.unwrap();
+
+        assert!(!stored(KEYRING_DROPBOX_REFRESH_TOKEN_KEY, &secrets));
+    }
+
+    #[tokio::test]
+    async fn a_failed_revocation_still_disconnects() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/revoke"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let secrets = Arc::new(MemSecrets::default());
+
+        let status = manager(&server, &secrets).await.disconnect().await.unwrap();
+
+        assert!(!status.connected);
+        assert!(!stored(KEYRING_DROPBOX_REFRESH_TOKEN_KEY, &secrets));
+    }
+
+    #[test]
+    fn activating_a_provider_forgets_the_others() {
+        let secrets = MemSecrets::default();
+        let keys = [
+            KEYRING_GOOGLE_REFRESH_TOKEN_KEY,
+            KEYRING_DROPBOX_REFRESH_TOKEN_KEY,
+            KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY,
+        ];
+        for key in keys {
+            save(key, &secrets);
+        }
+
+        forget_other_providers(ProviderKind::Dropbox, &secrets).unwrap();
+
+        assert_eq!(keys.map(|key| stored(key, &secrets)), [false, true, false]);
+
+        forget_other_providers(ProviderKind::LocalFolder, &secrets).unwrap();
+
+        assert_eq!(keys.map(|key| stored(key, &secrets)), [false, false, false]);
+    }
+}
+
+#[cfg(test)]
+mod refresh_rotation_tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::secrets::MemSecrets;
+
+    #[tokio::test]
+    async fn a_rotated_refresh_token_replaces_the_stored_one() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/refresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "access_token": "access",
+                "refresh_token": "rotated",
+                "expires_in": 3600,
+            })))
+            .mount(&server)
+            .await;
+        let secrets = Arc::new(MemSecrets::default());
+        let auth = StoredAuth {
+            refresh_token: "original".into(),
+            email: Some("someone@example.com".into()),
+        };
+        TokenStore::save(KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY, &auth, &*secrets).unwrap();
+        let manager = AuthManager {
+            http: reqwest::Client::new(),
+            config: Some(OAuthConfig {
+                client_id: "id".into(),
+                auth_endpoint: String::new(),
+                token_endpoint: format!("{}/refresh", server.uri()),
+                scope: String::new(),
+                userinfo: oauth::UserinfoStrategy::MicrosoftGraph,
+                client_secret: None,
+                mobile_redirect: None,
+                revoke_endpoint: None,
+                extra_auth_params: &[],
+            }),
+            keyring_key: KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY,
+            cached: Default::default(),
+            secrets: secrets.clone(),
+            authorize_flow: Box::new(RealAuthorizeFlow),
+            needs_reauth: Default::default(),
+            test_fixed_token: Default::default(),
+        };
+
+        manager.access_token().await.unwrap();
+
+        let stored = TokenStore::load(KEYRING_ONEDRIVE_REFRESH_TOKEN_KEY, &*secrets)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.refresh_token, "rotated");
+        assert_eq!(stored.email.as_deref(), Some("someone@example.com"));
     }
 }

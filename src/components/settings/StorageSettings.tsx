@@ -32,7 +32,6 @@ export function StorageSettings({
 }: StorageSettingsProps) {
   const { t } = useTranslation();
   const errorMessage = useErrorMessage();
-  const [confirmChange, setConfirmChange] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
@@ -74,9 +73,6 @@ export function StorageSettings({
           label={provider ? providerLabel(provider, t) : t("settings.provider.none")}
           description={
             providerDetail ? <span className="selectable">{providerDetail}</span> : undefined
-          }
-          control={
-            <Button onClick={() => setConfirmChange(true)}>{t("settings.provider.change")}</Button>
           }
         />
         <FormRow
@@ -174,17 +170,6 @@ export function StorageSettings({
         ) : null}
       </FormSection>
 
-      <ConfirmDialog
-        open={confirmChange}
-        title={t("settings.provider.confirmTitle")}
-        message={t("settings.provider.confirmMessage")}
-        confirmLabel={t("settings.provider.confirm")}
-        onCancel={() => setConfirmChange(false)}
-        onConfirm={() => {
-          setConfirmChange(false);
-          onDisconnectProvider();
-        }}
-      />
       <ConfirmDialog
         open={confirmSignOut}
         title={t("signOut.title")}

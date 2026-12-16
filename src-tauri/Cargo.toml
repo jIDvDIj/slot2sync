@@ -88,7 +88,7 @@ keyring = { version = "3", features = ["windows-native", "apple-native", "sync-s
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Dependências exclusivas do mobile.
-# - deep-link: captura o redirect URI `slot2sync://oauth` de volta ao app (OAuth).
+# - deep-link: receives the OAuth redirect on the provider's custom scheme.
 # - opener: abre o browser no Android (o crate `open` não funciona em processo sandboxado).
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-deep-link = "2"

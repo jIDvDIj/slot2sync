@@ -109,6 +109,11 @@ struct FileList {
     next_page_token: Option<String>,
 }
 
+/// Escapes a value placed between quotes in a Drive search query.
+fn query_literal(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
 impl DriveClient {
     async fn list_children(&self, folder_id: &str) -> AppResult<Vec<DriveFile>> {
         let url = format!("{}/files", self.api_base);
@@ -181,7 +186,10 @@ impl DriveClient {
         mime_type: Option<&str>,
     ) -> AppResult<Option<DriveFile>> {
         let url = format!("{}/files", self.api_base);
-        let mut query = format!("name = '{name}' and '{folder_id}' in parents and trashed = false");
+        let mut query = format!(
+            "name = '{}' and '{folder_id}' in parents and trashed = false",
+            query_literal(name)
+        );
         if let Some(mime) = mime_type {
             query.push_str(&format!(" and mimeType = '{mime}'"));
         }
@@ -316,7 +324,7 @@ impl DriveClient {
         Ok(file.to_remote(new_name.to_string()))
     }
 
-    /// Envia até `DRIVE_BATCH_MAX_OPS` arquivos novos e pequenos em um único
+    /// Envia até `REMOTE_BATCH_MAX_OPS` arquivos novos e pequenos em um único
     /// request `multipart/mixed`, reduzindo ~100× o número de chamadas HTTP no
     /// primeiro sync de coleções grandes. Retorna os `RemoteFile` na
     /// MESMA ordem das operações. Erro se o batch — ou qualquer sub-request —
@@ -797,6 +805,28 @@ mod http_tests {
 
         let found = client.find_child("folder-1", "save.bin").await.unwrap();
         assert_eq!(found.unwrap().id, "abc");
+    }
+
+    #[tokio::test]
+    async fn find_child_escapes_quotes_and_backslashes() {
+        let server = MockServer::start().await;
+        let client = test_client(&server).await;
+
+        Mock::given(method("GET"))
+            .and(path("/drive/v3/files"))
+            .and(query_param(
+                "q",
+                r"name = 'Zelda\'s \\ save.bin' and 'folder-1' in parents and trashed = false",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "files": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        client
+            .find_child("folder-1", r"Zelda's \ save.bin")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::auth::AuthManager;
-use crate::constants::DRIVE_MAX_RETRIES;
+use crate::constants::REMOTE_MAX_RETRIES;
 use crate::error::{AppError, AppResult};
 use crate::remote::device_index::{DeviceEntry, DeviceIndex, INDEX_FILE_NAME};
 use crate::remote::http::{send_with_retry, RateLimiter};
@@ -67,7 +67,7 @@ impl OneDriveClient {
     where
         F: Fn(&str) -> reqwest::RequestBuilder,
     {
-        send_with_retry(&self.auth, op_name, DRIVE_MAX_RETRIES, |_, _| false, build).await
+        send_with_retry(&self.auth, op_name, REMOTE_MAX_RETRIES, |_, _| false, build).await
     }
 
     /// URL do item pela sintaxe de path da approot. `""` = a própria raiz.

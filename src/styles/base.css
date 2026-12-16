@@ -4,6 +4,38 @@
   box-sizing: border-box;
 }
 
+/*
+ * Layout must not depend on how long a translation is: text may break anywhere it has to, and
+ * flex and grid children may shrink below their content. :where() keeps both easy to override.
+ */
+:where(html) {
+  overflow-wrap: anywhere;
+}
+
+:where(
+  div,
+  section,
+  header,
+  footer,
+  nav,
+  main,
+  aside,
+  form,
+  fieldset,
+  label,
+  span,
+  p,
+  ul,
+  ol,
+  li,
+  dl,
+  dt,
+  dd,
+  button
+) {
+  min-width: 0;
+}
+
 html {
   /* 13px on desktop, 17px on touch; rem keeps text scaling with the OS zoom. */
   font-size: 81.25%;
@@ -254,4 +286,16 @@ pre,
   .icon-spin {
     animation-duration: 2.4s;
   }
+}
+
+.disclosure-detail {
+  font-weight: normal;
+  color: var(--color-label-secondary);
+}
+
+.disclosure-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-top: var(--space-2);
 }
