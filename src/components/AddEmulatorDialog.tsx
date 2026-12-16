@@ -46,7 +46,6 @@ export function AddEmulatorDialog({
       onClose={onClose}
       size="large"
       title={t("addEmulator.title")}
-      description={t("addEmulator.description")}
       footer={
         <Button variant="bordered" onClick={onClose}>
           {t("common.done")}

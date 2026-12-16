@@ -11,7 +11,6 @@ export const settings = {
     interface: {
       title: "Interface",
       appearanceLabel: "Appearance",
-      appearanceDescription: "Follow the system setting or always use one look.",
       system: "System",
       light: "Light",
       dark: "Dark",
@@ -20,8 +19,6 @@ export const settings = {
     device: {
       title: "This Device",
       nameLabel: "Device name",
-      nameDescription:
-        "Identifies this computer in sync metadata. Changing it doesn't sign you out.",
       namePlaceholder: "For example, Gaming PC",
       nameEmpty: "Enter a device name.",
       startupLabel: "Open at login",
@@ -29,19 +26,14 @@ export const settings = {
     },
     autoSync: {
       title: "Automatic Sync",
-      footer: "Sync Now stays available even with every automatic sync turned off.",
       startupLabel: "When Slot2Sync opens",
-      startupDescription: "Syncs everything as soon as the app starts.",
       emulatorStartLabel: "Before an emulator opens",
-      emulatorStartDescription: "Downloads the latest saves so the game starts with them.",
       emulatorStopLabel: "After an emulator closes",
-      emulatorStopDescription: "Uploads the saves from the session that just ended.",
     },
     scan: {
       title: "Periodic Scan",
       label: "Scan every",
-      description:
-        "Runs a full sync in the background to catch changes the other triggers missed. It never runs while an emulator is open.",
+      description: "Paused while an emulator is open.",
       off: "Set to 0 to turn it off.",
       unit: "min",
       range: "Enter a whole number from 0 to 1440.",
@@ -56,30 +48,19 @@ export const settings = {
     },
     notifications: {
       title: "System Notifications",
-      footer:
-        "Automatic syncs can run often. Choose how much of it reaches your notification center.",
       levelLabel: "Notification level",
       all: "Everything",
-      allDescription: "Sync results, errors and detected emulators.",
       errorsOnly: "Errors only",
-      errorsOnlyDescription: "Only when something needs your attention.",
       none: "None",
-      noneDescription: "Slot2Sync stays quiet. Problems still show up in Activity.",
     },
     provider: {
       title: "Remote Storage",
       label: "Provider",
       none: "Not connected",
-      change: "Change Provider",
-      confirmTitle: "Change storage provider?",
-      confirmMessage:
-        "You'll go back to the sign-in screen to choose another provider. No files are deleted on this device or in remote storage.",
-      confirm: "Change Provider",
     },
     backups: {
       title: "Backups",
-      footer:
-        "Slot2Sync keeps a copy of a local file before overwriting it, for example when the remote version wins a first sync or a conflict. Nothing is deleted.",
+      footer: "Local files are backed up before being replaced.",
       retentionLabel: "Keep backups for",
       retentionDescription: "Older backups are removed when the app starts. 0 keeps them forever.",
       retentionUnit: "days",
@@ -95,8 +76,7 @@ export const settings = {
     },
     diagnostics: {
       title: "Diagnostics",
-      footer:
-        "The diagnostics file bundles settings, sync state and the end of today's log for a bug report. Credentials never leave this device.",
+      footer: "For bug reports. No credentials included.",
       exportLabel: "Diagnostics file",
       export: "Export Diagnostics",
       exporting: "Exporting",

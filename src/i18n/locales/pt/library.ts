@@ -16,8 +16,8 @@ export const library: Localized<typeof LibraryEn> = {
     remote: "Remoto",
     filesSize_one: "{{count}} arquivo · {{size}}",
     filesSize_other: "{{count}} arquivos · {{size}}",
-    outOfDate_one: "{{count}} arquivo desatualizado",
-    outOfDate_other: "{{count}} arquivos desatualizados",
+    outOfDate_one: "{{count}} arquivo para sincronizar",
+    outOfDate_other: "{{count}} arquivos para sincronizar",
     syncedWhen: "Sincronizado {{when}}",
     neverSynced: "Nunca sincronizado",
     games_one: "{{count}} jogo",
@@ -28,8 +28,6 @@ export const library: Localized<typeof LibraryEn> = {
   },
   addEmulator: {
     title: "Adicionar emulador",
-    description:
-      "Escolha um emulador encontrado neste computador ou a pasta onde ele guarda os dados.",
     foundTitle: "Encontrados neste computador",
     searching: "Procurando emuladores instalados…",
     noneFound: "Nenhum emulador novo encontrado",
@@ -41,8 +39,7 @@ export const library: Localized<typeof LibraryEn> = {
     add: "Adicionar",
     added: "Adicionado",
     folderTitle: "Escolher uma pasta",
-    folderHint:
-      "Para instalações portáteis ou emuladores fora da lista acima, escolha a pasta raiz do emulador.",
+    folderHint: "Para emuladores portáteis ou fora da lista.",
     folderHintMobile:
       "Conceda acesso à pasta onde o emulador guarda os saves (por exemplo, PSP/ para o PPSSPP).",
     noFolder: "Nenhuma pasta selecionada",
@@ -51,8 +48,7 @@ export const library: Localized<typeof LibraryEn> = {
     pickRootTitle: "Escolha a pasta raiz do emulador",
     pickSubTitle: "Escolha uma pasta dentro da pasta raiz",
     detectedHere: "Reconhecido nesta pasta",
-    manualIntro:
-      "Nenhum emulador foi reconhecido nesta pasta. Informe os dados dele; todas as pastas devem estar dentro da pasta raiz.",
+    manualIntro: "Emulador não reconhecido. Informe os dados.",
     nameLabel: "Nome",
     namePlaceholder: "Por exemplo, Dolphin",
     ignoreLabel: "Padrões a ignorar",

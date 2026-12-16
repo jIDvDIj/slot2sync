@@ -258,11 +258,7 @@ export function ConflictsPage({
           <span>{t("conflictsPage.loading")}</span>
         </div>
       ) : visible.length === 0 ? (
-        <EmptyState
-          icon="checkCircle"
-          title={t("conflictsPage.emptyTitle")}
-          message={t("conflictsPage.emptyMessage")}
-        />
+        <EmptyState icon="checkCircle" title={t("conflictsPage.emptyTitle")} />
       ) : (
         <>
           <div className="conflicts-toolbar">

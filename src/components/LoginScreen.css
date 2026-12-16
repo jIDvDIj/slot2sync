@@ -135,12 +135,6 @@
   font-weight: var(--weight-medium);
 }
 
-.login-provider-hint {
-  font-size: var(--text-callout);
-  line-height: var(--leading-callout);
-  color: var(--color-label-secondary);
-}
-
 .login-provider-check {
   color: var(--color-accent-text);
   opacity: 0;

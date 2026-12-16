@@ -86,15 +86,9 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
     }
   };
 
-  const options: { kind: ProviderKind; hint: string; unavailable: boolean }[] = [
-    ...OAUTH_PROVIDERS.map((kind) => ({
-      kind,
-      hint: kind === "google_drive" ? t("login.googleDriveHint") : t("login.cloudHint"),
-      unavailable: UNAVAILABLE_PROVIDERS.has(kind),
-    })),
-    ...(isMobile
-      ? []
-      : [{ kind: "local_folder" as const, hint: t("login.localFolderHint"), unavailable: false }]),
+  const options: { kind: ProviderKind; unavailable: boolean }[] = [
+    ...OAUTH_PROVIDERS.map((kind) => ({ kind, unavailable: UNAVAILABLE_PROVIDERS.has(kind) })),
+    ...(isMobile ? [] : [{ kind: "local_folder" as const, unavailable: false }]),
   ];
 
   return (
@@ -114,7 +108,7 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
               {t("login.providerLabel")}
             </legend>
             <div className="login-provider-group" role="radiogroup" aria-labelledby={pickerLabelId}>
-              {options.map(({ kind, hint, unavailable }) => (
+              {options.map(({ kind, unavailable }) => (
                 <label
                   key={kind}
                   className="login-provider"
@@ -137,7 +131,6 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
                   />
                   <span className="login-provider-text">
                     <span className="login-provider-name">{providerLabel(kind, t)}</span>
-                    <span className="login-provider-hint">{hint}</span>
                   </span>
                   {unavailable ? (
                     <StatusLabel icon="clock">{t("login.comingSoon")}</StatusLabel>
@@ -167,7 +160,7 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
             </Field>
           ) : null}
 
-          <Field label={t("device.nameLabel")} htmlFor={deviceId} hint={t("login.deviceHint")}>
+          <Field label={t("device.nameLabel")} htmlFor={deviceId}>
             <TextField
               id={deviceId}
               value={device}
