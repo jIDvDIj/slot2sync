@@ -22,7 +22,7 @@ export const library: Localized<typeof LibraryEn> = {
   },
   addEmulator: {
     title: "Adicionar emulador",
-    foundTitle: "Encontrados neste computador",
+    foundTitle: "Encontrados neste dispositivo",
     searching: "Procurando emuladores instalados…",
     noneFound: "Nenhum emulador novo encontrado",
     noneFoundMessage: "Escolha a pasta do emulador abaixo.",
