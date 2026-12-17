@@ -317,10 +317,6 @@ async fn connect_local_folder_impl(
     Ok(status)
 }
 
-/// Status atual do provedor configurado, sem disparar fluxo interativo.
-/// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
-/// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
-/// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
 #[cfg(desktop)]
 #[tauri::command]
 pub fn open_privacy_policy() -> AppResult<()> {
@@ -328,16 +324,16 @@ pub fn open_privacy_policy() -> AppResult<()> {
     Ok(())
 }
 
-#[cfg(all(desktop, not(test)))]
+#[cfg(desktop)]
 fn open_in_browser(url: &str) -> std::io::Result<()> {
+    // Tests record the URL instead of launching a browser.
+    #[cfg(test)]
+    {
+        OPENED_URLS.with_borrow_mut(|urls| urls.push(url.to_string()));
+        Ok(())
+    }
+    #[cfg(not(test))]
     open::that_detached(url)
-}
-
-/// Tests record the URL instead of launching a browser.
-#[cfg(all(desktop, test))]
-fn open_in_browser(url: &str) -> std::io::Result<()> {
-    OPENED_URLS.with_borrow_mut(|urls| urls.push(url.to_string()));
-    Ok(())
 }
 
 #[cfg(all(desktop, test))]
@@ -362,6 +358,10 @@ pub fn get_available_providers() -> Vec<ProviderKind> {
     crate::auth::available_providers()
 }
 
+/// Status atual do provedor configurado, sem disparar fluxo interativo.
+/// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
+/// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
+/// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
 #[tauri::command]
 pub async fn get_auth_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<AuthStatus> {
     let status = get_auth_status_impl(&state).await?;
