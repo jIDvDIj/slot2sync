@@ -15,6 +15,7 @@
     "allow-connect-local-folder",
     "allow-get-auth-status",
     "allow-get-available-providers",
+    "allow-open-privacy-policy",
     "allow-disconnect-provider",
     "allow-detect-emulator",
     "allow-add-emulator",
