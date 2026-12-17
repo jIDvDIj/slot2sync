@@ -324,8 +324,25 @@ async fn connect_local_folder_impl(
 #[cfg(desktop)]
 #[tauri::command]
 pub fn open_privacy_policy() -> AppResult<()> {
-    open::that_detached(crate::constants::PRIVACY_POLICY_URL)?;
+    open_in_browser(crate::constants::PRIVACY_POLICY_URL)?;
     Ok(())
+}
+
+#[cfg(all(desktop, not(test)))]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    open::that_detached(url)
+}
+
+/// Tests record the URL instead of launching a browser.
+#[cfg(all(desktop, test))]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    OPENED_URLS.with_borrow_mut(|urls| urls.push(url.to_string()));
+    Ok(())
+}
+
+#[cfg(all(desktop, test))]
+thread_local! {
+    static OPENED_URLS: std::cell::RefCell<Vec<String>> = Default::default();
 }
 
 #[cfg(mobile)]
@@ -1551,6 +1568,16 @@ pub fn set_log_streaming(enabled: bool) {
 /// para bootstrap/orquestração, validado manualmente.
 #[cfg(all(test, desktop, not(windows)))]
 mod tests {
+    #[cfg(desktop)]
+    #[test]
+    fn the_privacy_policy_command_opens_the_fixed_url() {
+        super::open_privacy_policy().unwrap();
+
+        super::OPENED_URLS.with_borrow(|urls| {
+            assert_eq!(urls, &[crate::constants::PRIVACY_POLICY_URL]);
+        });
+    }
+
     #[test]
     fn the_provider_command_returns_the_build_list() {
         assert_eq!(
