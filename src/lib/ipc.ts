@@ -90,8 +90,8 @@ export function detectEmulator(path: string): Promise<EmulatorProfile | null> {
 }
 
 /** Detecta e registra o emulador da pasta para sincronização. */
-export function addEmulator(path: string): Promise<EmulatorProfile> {
-  return invoke<EmulatorProfile>("add_emulator", { path });
+export function addEmulator(path: string, name?: string): Promise<EmulatorProfile> {
+  return invoke<EmulatorProfile>("add_emulator", { path, name });
 }
 
 /**

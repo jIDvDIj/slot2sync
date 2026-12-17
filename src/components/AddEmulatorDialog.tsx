@@ -58,11 +58,10 @@ export function AddEmulatorDialog({
   );
 }
 
-const SOURCE_LABEL_KEY = {
-  dataDir: "addEmulator.sourceSavesFound",
-  both: "addEmulator.sourceSavesFound",
-  registry: "addEmulator.sourceInstalled",
-} as const satisfies Record<DiscoveredEmulator["source"], string>;
+/** One emulator may be installed more than once, so the folder is part of the key. */
+function installationKey(d: DiscoveredEmulator): string {
+  return `${d.name}\u0000${d.profile?.rootPath ?? ""}`;
+}
 
 /** Path of `child` relative to `root`, or `null` when it is not under the root. */
 function relativeUnder(root: string, child: string): string | null {
@@ -148,15 +147,27 @@ function AddEmulatorContent({
   // Keep just-added entries visible so their "Added" confirmation doesn't vanish
   // when the refreshed list starts filtering them out.
   const recommendations = useMemo(
-    () => discovery.discovered.filter((d) => !existingNames.includes(d.name) || added.has(d.name)),
+    () =>
+      discovery.discovered.filter(
+        (d) => !existingNames.includes(d.name) || added.has(installationKey(d)),
+      ),
     [discovery.discovered, existingNames, added],
   );
 
   const addRecommended = (d: DiscoveredEmulator) =>
-    wrap(`rec:${d.name}`, "found", async () => {
-      if (!d.profile) return;
-      await addEmulator(d.profile.rootPath);
-      setAdded((prev) => new Set(prev).add(d.name));
+    wrap(`rec:${installationKey(d)}`, "found", async () => {
+      let path = d.profile?.rootPath;
+      if (!path) {
+        const selected = await openDialog({
+          directory: true,
+          multiple: false,
+          title: t("addEmulator.pickRootTitle"),
+        });
+        if (typeof selected !== "string") return;
+        path = selected;
+      }
+      await addEmulator(path, d.name);
+      setAdded((prev) => new Set(prev).add(installationKey(d)));
       onAdded();
     });
 
@@ -238,7 +249,7 @@ function AddEmulatorContent({
 
   const onNameChange = (name: string) => {
     setManualName(name);
-    if (isMobile && !savesRel && !statesRel) {
+    if (!savesRel && !statesRel) {
       const defaults = defaultPaths(name);
       setSavesRel(defaults.saves);
       setStatesRel(defaults.states);
@@ -273,27 +284,34 @@ function AddEmulatorContent({
           ) : (
             recommendations.map((d) => (
               <FormRow
-                key={d.name}
+                key={installationKey(d)}
                 icon="gamepad"
                 label={d.name}
                 description={
-                  d.profile ? t(SOURCE_LABEL_KEY[d.source]) : t("addEmulator.installedNoSaves")
+                  <>
+                    {d.hasSaves
+                      ? t("addEmulator.sourceSavesFound")
+                      : t("addEmulator.installedNoSaves")}
+                    {d.profile ? (
+                      <span className="add-emulator-location" title={d.profile.rootPath}>
+                        {d.profile.rootPath}
+                      </span>
+                    ) : null}
+                  </>
                 }
                 control={
-                  added.has(d.name) ? (
+                  added.has(installationKey(d)) ? (
                     <InlineStatus tone="success">{t("addEmulator.added")}</InlineStatus>
-                  ) : d.profile ? (
+                  ) : (
                     <Button
                       variant="bordered"
                       size="small"
-                      loading={busy === `rec:${d.name}`}
+                      loading={busy === `rec:${installationKey(d)}`}
                       disabled={busy !== null}
                       onClick={() => void addRecommended(d)}
                     >
-                      {t("addEmulator.add")}
+                      {d.profile ? t("addEmulator.add") : t("addEmulator.chooseFolder")}
                     </Button>
-                  ) : (
-                    <span className="add-emulator-hint">{t("addEmulator.openOnce")}</span>
                   )
                 }
               />
