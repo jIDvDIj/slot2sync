@@ -224,3 +224,6 @@ pub const STARTUP_MINIMIZED_FLAG: &str = "--minimized";
 pub const TRAY_MENU_OPEN: &str = "tray-open";
 pub const TRAY_MENU_SYNC: &str = "tray-sync";
 pub const TRAY_MENU_QUIT: &str = "tray-quit";
+
+/// Fixed here so the webview cannot choose what the system browser opens.
+pub const PRIVACY_POLICY_URL: &str = "https://slot2sync.com/docs/privacidade-e-dados/";

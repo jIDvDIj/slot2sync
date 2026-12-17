@@ -317,10 +317,40 @@ async fn connect_local_folder_impl(
     Ok(status)
 }
 
-/// Status atual do provedor configurado, sem disparar fluxo interativo.
-/// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
-/// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
-/// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
+#[cfg(desktop)]
+#[tauri::command]
+pub fn open_privacy_policy() -> AppResult<()> {
+    open_in_browser(crate::constants::PRIVACY_POLICY_URL)?;
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    // Tests record the URL instead of launching a browser.
+    #[cfg(test)]
+    {
+        OPENED_URLS.with_borrow_mut(|urls| urls.push(url.to_string()));
+        Ok(())
+    }
+    #[cfg(not(test))]
+    open::that_detached(url)
+}
+
+#[cfg(all(desktop, test))]
+thread_local! {
+    static OPENED_URLS: std::cell::RefCell<Vec<String>> = Default::default();
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn open_privacy_policy(app: AppHandle) -> AppResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+
+    app.opener()
+        .open_url(crate::constants::PRIVACY_POLICY_URL, None::<&str>)
+        .map_err(|err| AppError::Other(format!("could not open the browser: {err}")))
+}
+
 /// OAuth providers this build can sign in to. Google is always listed, so a
 /// build without credentials still explains what is missing when tried.
 #[tauri::command]
@@ -328,6 +358,10 @@ pub fn get_available_providers() -> Vec<ProviderKind> {
     crate::auth::available_providers()
 }
 
+/// Status atual do provedor configurado, sem disparar fluxo interativo.
+/// Provedores OAuth: consulta só o keyring (não exige rede). `LocalFolder`:
+/// confere se o caminho salvo ainda existe. Nenhum provedor escolhido ainda
+/// (primeiro uso): desconectado — a UI mostra o seletor de provedor.
 #[tauri::command]
 pub async fn get_auth_status(app: AppHandle, state: State<'_, AppState>) -> AppResult<AuthStatus> {
     let status = get_auth_status_impl(&state).await?;
@@ -1534,6 +1568,16 @@ pub fn set_log_streaming(enabled: bool) {
 /// para bootstrap/orquestração, validado manualmente.
 #[cfg(all(test, desktop, not(windows)))]
 mod tests {
+    #[cfg(desktop)]
+    #[test]
+    fn the_privacy_policy_command_opens_the_fixed_url() {
+        super::open_privacy_policy().unwrap();
+
+        super::OPENED_URLS.with_borrow(|urls| {
+            assert_eq!(urls, &[crate::constants::PRIVACY_POLICY_URL]);
+        });
+    }
+
     #[test]
     fn the_provider_command_returns_the_build_list() {
         assert_eq!(

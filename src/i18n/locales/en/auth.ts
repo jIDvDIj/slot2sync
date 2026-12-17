@@ -6,6 +6,7 @@ export const auth = {
     folderPathPlaceholder: "e.g. D:\\Slot2Sync or \\\\server\\share",
     chooseFolder: "Choose Folder",
     folderPickerTitle: "Choose where Slot2Sync keeps your saves",
+    privacyPolicy: "Privacy policy",
     permissionNote: "Slot2Sync only accesses files it creates.",
     continueWith: "Continue with {{provider}}",
     connectFolder: "Connect Folder",

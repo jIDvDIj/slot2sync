@@ -9,6 +9,7 @@ export const auth: Localized<typeof AuthEn> = {
     folderPathPlaceholder: "ex.: D:\\Slot2Sync ou \\\\servidor\\compartilhamento",
     chooseFolder: "Escolher pasta",
     folderPickerTitle: "Escolha onde o Slot2Sync guarda seus saves",
+    privacyPolicy: "Política de privacidade",
     permissionNote: "O Slot2Sync só acessa arquivos que ele cria.",
     continueWith: "Continuar com {{provider}}",
     connectFolder: "Conectar pasta",

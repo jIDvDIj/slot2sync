@@ -19,7 +19,7 @@ export const library = {
   },
   addEmulator: {
     title: "Add Emulator",
-    foundTitle: "Found on This Computer",
+    foundTitle: "Found on This Device",
     searching: "Looking for installed emulators…",
     noneFound: "No new emulators found",
     noneFoundMessage: "Choose the emulator's folder below instead.",

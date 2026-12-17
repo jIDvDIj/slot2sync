@@ -5,7 +5,12 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import logo from "../assets/logo.png";
 import { usePlatform } from "../hooks/usePlatform";
 import { useErrorMessage } from "../lib/errors";
-import { connectLocalFolder, getAvailableProviders, setDeviceName } from "../lib/ipc";
+import {
+  connectLocalFolder,
+  getAvailableProviders,
+  openPrivacyPolicy,
+  setDeviceName,
+} from "../lib/ipc";
 import { OAUTH_CONNECT } from "../lib/oauthConnect";
 import { providerLabel } from "../lib/providerLabels";
 import type { AuthStatus, ProviderKind } from "../types/ipc";
@@ -190,6 +195,14 @@ export function LoginScreen({ initialDeviceName, onConnected }: LoginScreenProps
             ) : null}
             {error ? <InlineStatus tone="danger">{error}</InlineStatus> : null}
           </div>
+
+          <button
+            type="button"
+            className="login-policy"
+            onClick={() => void openPrivacyPolicy().catch((err) => setError(errorMessage(err)))}
+          >
+            {t("login.privacyPolicy")}
+          </button>
         </form>
       </div>
     </main>

@@ -39,6 +39,7 @@ const APP_COMMANDS: &[&str] = &[
     "connect_local_folder",
     "get_auth_status",
     "get_available_providers",
+    "open_privacy_policy",
     "disconnect_provider",
     "detect_emulator",
     "add_emulator",
