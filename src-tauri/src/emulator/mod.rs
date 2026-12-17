@@ -39,11 +39,13 @@ pub struct EmulatorProfile {
 pub struct DiscoveredEmulator {
     /// Nome canônico do catálogo.
     pub name: String,
-    /// `Some` quando os saves foram encontrados (pode adicionar direto).
-    /// `None` = só o registro confirmou instalação (sem pasta de dados ainda).
+    /// `None` when the emulator is installed but its folder is unknown: the user
+    /// has to pick it.
     pub profile: Option<EmulatorProfile>,
     /// De onde veio o reconhecimento.
     pub source: DiscoverySource,
+    /// Whether save folders already exist at `profile`.
+    pub has_saves: bool,
 }
 
 /// Origem do reconhecimento na descoberta — serializa em camelCase
@@ -82,6 +84,18 @@ where
 #[cfg(desktop)]
 pub fn process_names(emulator_name: &str) -> Vec<String> {
     profiles::process_names(emulator_name)
+}
+
+/// See [`profiles::profile_for`].
+#[cfg(desktop)]
+pub fn profile_for(emulator_name: &str, root: &Path) -> Option<EmulatorProfile> {
+    profiles::profile_for(emulator_name, root)
+}
+
+/// See [`profiles::is_data_root`].
+#[cfg(desktop)]
+pub fn is_data_root(emulator_name: &str, root: &Path) -> bool {
+    profiles::is_data_root(emulator_name, root)
 }
 
 /// Varre o catálogo por emuladores instalados no sistema (pastas de dados
