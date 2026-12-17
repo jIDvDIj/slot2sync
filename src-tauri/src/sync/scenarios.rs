@@ -222,6 +222,28 @@ impl Harness {
     }
 }
 
+/// A freshly added emulator has empty or not yet created save folders: the
+/// remote saves come down and the remote keeps every file.
+#[tokio::test]
+async fn first_sync_of_an_empty_folder_downloads_and_deletes_nothing() {
+    for create_folder in [true, false] {
+        let h = Harness::new().await;
+        if !create_folder {
+            std::fs::remove_dir(&h.saves_dir).unwrap();
+        }
+        h.seed_remote("game.srm", b"remote", T, None);
+        h.seed_remote("core/other.srm", b"nested", T, None);
+
+        let summary = h.sync().await;
+
+        assert_eq!((summary.downloaded, summary.uploaded), (2, 0));
+        assert_eq!(h.read_local("game.srm"), b"remote");
+        assert_eq!(h.read_local("core/other.srm"), b"nested");
+        assert_eq!(h.remote_content("game.srm"), Some(b"remote".to_vec()));
+        assert_eq!(h.remote_content("core/other.srm"), Some(b"nested".to_vec()));
+    }
+}
+
 /// Primeiro sync com arquivos dos dois lados: o só-local sobe, o só-remoto
 /// desce e o que existe nos dois lados com mtimes divergentes é baixado COM
 /// backup do local (Drive vence).

@@ -7,6 +7,7 @@
 //! O catálogo é parseado uma única vez (no primeiro uso) e a validade do TOML
 //! embutido é coberta pelo teste `profiles_toml_parseia_*`.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -45,6 +46,18 @@ struct ProfileSpec {
     /// Locais padrão de dados por SO (Sinal A da descoberta).
     #[serde(default)]
     data_dirs: DataDirs,
+    /// Files that, beside the program, keep its data there too.
+    #[serde(default)]
+    portable_markers: Vec<String>,
+    /// Files that cancel `portable_markers`.
+    #[serde(default)]
+    portable_unless: Vec<String>,
+    /// The program keeps its data in its own folder.
+    #[serde(default)]
+    data_in_install_dir: bool,
+    /// Folder names under a Steam library's `steamapps/common`.
+    #[serde(default)]
+    steam_dirs: Vec<String>,
     /// Pistas no registro do Windows (Sinal B da descoberta).
     #[serde(default)]
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -192,42 +205,216 @@ pub fn process_names(name: &str) -> Vec<String> {
 
 /// Varre o catálogo por emuladores instalados no sistema. Não persiste nada.
 pub fn discover_installed() -> Vec<DiscoveredEmulator> {
-    specs().iter().filter_map(discover_one).collect()
+    let libraries = steam_libraries();
+    specs()
+        .iter()
+        .flat_map(|spec| {
+            let data_roots = data_roots(spec);
+            let registry = registry_match(spec);
+            let steam: Vec<PathBuf> = libraries
+                .iter()
+                .flat_map(|library| {
+                    spec.steam_dirs
+                        .iter()
+                        .map(|dir| library.join("steamapps").join("common").join(dir))
+                })
+                .filter(|dir| dir.is_dir())
+                .collect();
+            let registered = registry.installed || !steam.is_empty();
+            let install_dirs: Vec<PathBuf> =
+                registry.install_dirs.into_iter().chain(steam).collect();
+            discover_in(spec, &data_roots, &install_dirs, registered)
+        })
+        .collect()
 }
 
-/// Combina Sinal A (pasta de dados + marcadores) e Sinal B (registro/Windows)
-/// para um perfil.
-fn discover_one(spec: &ProfileSpec) -> Option<DiscoveredEmulator> {
-    // Sinal A: locais de dados conhecidos do SO atual.
-    let by_data = data_dirs_for_os(spec)
+/// Lists every place one emulator can be added from: each folder that already
+/// has saves, or else the folder it would create them in. `registered` means the
+/// system reports it installed.
+fn discover_in(
+    spec: &ProfileSpec,
+    data_roots: &[PathBuf],
+    install_dirs: &[PathBuf],
+    registered: bool,
+) -> Vec<DiscoveredEmulator> {
+    let entry = |profile, has_saves| DiscoveredEmulator {
+        name: spec.name.clone(),
+        profile,
+        source: match (registered, has_saves) {
+            (true, true) => DiscoverySource::Both,
+            (true, false) => DiscoverySource::Registry,
+            (false, _) => DiscoverySource::DataDir,
+        },
+        has_saves,
+    };
+
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for root in data_roots.iter().chain(install_dirs) {
+        let existing = try_match(root, spec);
+        let in_use = install_dirs.contains(root)
+            && root.is_dir()
+            && (spec.data_in_install_dir || is_portable(spec, root));
+        if (existing.is_none() && !in_use) || !seen.insert(folder_key(root)) {
+            continue;
+        }
+        let has_saves = existing.is_some();
+        let profile = existing.unwrap_or_else(|| default_profile(spec, root));
+        found.push(entry(Some(profile), has_saves));
+    }
+    if !found.is_empty() {
+        return found;
+    }
+
+    let existing = data_roots.iter().find(|root| root.is_dir());
+    if !registered && existing.is_none() {
+        return found;
+    }
+    let root = existing.or_else(|| data_roots.first());
+    vec![entry(root.map(|root| default_profile(spec, root)), false)]
+}
+
+fn is_portable(spec: &ProfileSpec, dir: &Path) -> bool {
+    spec.portable_markers.iter().any(|m| dir.join(m).exists())
+        && !spec.portable_unless.iter().any(|m| dir.join(m).exists())
+}
+
+/// Two spellings of one folder count once; Windows ignores case.
+fn folder_key(dir: &Path) -> String {
+    let key = dir.to_string_lossy().replace('\\', "/");
+    let key = key.trim_end_matches('/');
+    if cfg!(windows) {
+        key.to_lowercase()
+    } else {
+        key.to_string()
+    }
+}
+
+/// Catalog layout for a folder that does not have the save folders yet.
+fn default_profile(spec: &ProfileSpec, root: &Path) -> EmulatorProfile {
+    if let Some(profile) = try_match(root, spec) {
+        return profile;
+    }
+    let is_base_itself = spec
+        .base_candidates
+        .first()
+        .is_some_and(|c| root.file_name().is_some_and(|name| name == c.as_str()));
+    let base = if is_base_itself {
+        PathBuf::new()
+    } else {
+        spec.base_candidates
+            .iter()
+            .find(|c| {
+                c.split_once('/')
+                    .is_some_and(|(parent, _)| root.join(parent).is_dir())
+            })
+            .or_else(|| spec.base_candidates.first())
+            .map(PathBuf::from)
+            .unwrap_or_default()
+    };
+    profile_at(spec, root, &base)
+}
+
+fn profile_at(spec: &ProfileSpec, root: &Path, base: &Path) -> EmulatorProfile {
+    let join = |dirs: &[String]| -> Vec<PathBuf> { dirs.iter().map(|d| base.join(d)).collect() };
+    EmulatorProfile {
+        name: spec.name.clone(),
+        root_path: root.to_path_buf(),
+        saves_paths: join(&spec.saves),
+        config_paths: join(&spec.config),
+        state_paths: join(&spec.states),
+        exclude_patterns: spec.exclude.clone(),
+    }
+}
+
+/// Profile for a folder the user tied to `name`, with or without saves in it.
+#[cfg(desktop)]
+pub fn profile_for(name: &str, root: &Path) -> Option<EmulatorProfile> {
+    let spec = specs().iter().find(|s| s.name == name)?;
+    Some(default_profile(spec, root))
+}
+
+/// Whether `root` is one of the catalog's own data folders for `name`, which may
+/// be created when it does not exist yet.
+#[cfg(desktop)]
+pub fn is_data_root(name: &str, root: &Path) -> bool {
+    specs()
+        .iter()
+        .find(|s| s.name == name)
+        .is_some_and(|spec| data_roots(spec).iter().any(|r| r == root))
+}
+
+fn data_roots(spec: &ProfileSpec) -> Vec<PathBuf> {
+    data_dirs_for_os(spec)
         .iter()
         .filter_map(|tpl| expand_placeholders(tpl))
-        .find_map(|root| try_match(&root, spec));
+        .collect()
+}
 
-    // Sinal B: registro (no-op fora do Windows).
-    let reg = registry_match(spec);
-
-    // Se o registro aponta a pasta de instalação e os data_dirs não acharam
-    // saves, tenta detectar ali também.
-    let by_data = by_data.or_else(|| {
-        reg.install_location
-            .as_deref()
-            .and_then(|loc| try_match(loc, spec))
-    });
-
-    let make = |profile, source| {
-        Some(DiscoveredEmulator {
-            name: spec.name.clone(),
-            profile,
-            source,
-        })
+/// Install folder named by an uninstall command or icon path. `None` for shared
+/// launchers, whose folder is not the program's.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn install_dir_from_command(command: &str) -> Option<PathBuf> {
+    let command = command.trim();
+    let path = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => {
+            let end = command.to_ascii_lowercase().find(".exe").map(|i| i + 4);
+            &command[..end.unwrap_or(command.len())]
+        }
     };
-    match (by_data, reg.installed) {
-        (Some(p), true) => make(Some(p), DiscoverySource::Both),
-        (Some(p), false) => make(Some(p), DiscoverySource::DataDir),
-        (None, true) => make(None, DiscoverySource::Registry),
-        (None, false) => None,
+    let (dir, file) = path.rsplit_once(['\\', '/'])?;
+    let shared = ["steam.exe", "msiexec.exe", "rundll32.exe"];
+    if shared.iter().any(|s| file.eq_ignore_ascii_case(s)) {
+        return None;
     }
+    Some(PathBuf::from(dir))
+}
+
+/// Library folders listed in Steam's `libraryfolders.vdf`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_library_folders(vdf: &str) -> Vec<PathBuf> {
+    vdf.lines()
+        .filter_map(|line| {
+            let value = line.trim().strip_prefix("\"path\"")?.trim();
+            let value = value.strip_prefix('"')?.strip_suffix('"')?;
+            Some(PathBuf::from(value.replace("\\\\", "\\")))
+        })
+        .collect()
+}
+
+#[cfg(windows)]
+fn steam_libraries() -> Vec<PathBuf> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+
+    // The per-user value is lowercased with forward slashes, so it comes second.
+    let steam = [
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Valve\Steam",
+            "InstallPath",
+        ),
+        (HKEY_CURRENT_USER, r"SOFTWARE\Valve\Steam", "SteamPath"),
+    ]
+    .into_iter()
+    .find_map(|(hive, key, value)| {
+        let key = RegKey::predef(hive).open_subkey(key).ok()?;
+        key.get_value::<String, _>(value).ok()
+    });
+    let Some(steam) = steam.map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let vdf = std::fs::read_to_string(steam.join("steamapps").join("libraryfolders.vdf"))
+        .unwrap_or_default();
+    let mut libraries = vec![steam];
+    libraries.extend(parse_library_folders(&vdf));
+    libraries
+}
+
+#[cfg(not(windows))]
+fn steam_libraries() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// Os `data_dirs` do SO em que o binário roda.
@@ -284,7 +471,7 @@ fn resolve_base(key: &str) -> Option<PathBuf> {
 /// Resultado da consulta ao registro (Sinal B).
 struct RegistryMatch {
     installed: bool,
-    install_location: Option<PathBuf>,
+    install_dirs: Vec<PathBuf>,
 }
 
 /// Consulta o registro do Windows: App Paths (por executável) e Uninstall
@@ -294,48 +481,26 @@ fn registry_match(spec: &ProfileSpec) -> RegistryMatch {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
+    let mut found = RegistryMatch {
+        installed: false,
+        install_dirs: Vec::new(),
+    };
+
     // App Paths: o valor padrão da chave é o caminho do executável.
     for exe in &spec.registry.app_paths {
         let sub = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
         for hive in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
             if let Ok(key) = RegKey::predef(hive).open_subkey(&sub) {
-                let install_location = key
-                    .get_value::<String, _>("")
-                    .ok()
-                    .and_then(|p| PathBuf::from(p).parent().map(Path::to_path_buf));
-                return RegistryMatch {
-                    installed: true,
-                    install_location,
-                };
+                found.installed = true;
+                if let Ok(path) = key.get_value::<String, _>("") {
+                    found.install_dirs.extend(install_dir_from_command(&path));
+                }
             }
         }
     }
 
-    // Uninstall: procura DisplayName contendo algum uninstall_name.
-    let mut install_location = None;
-    if registry_uninstall_match(spec, &mut install_location) {
-        return RegistryMatch {
-            installed: true,
-            install_location,
-        };
-    }
-
-    RegistryMatch {
-        installed: false,
-        install_location: None,
-    }
-}
-
-/// Percorre as chaves de Uninstall (HKLM, WOW6432Node e HKCU) procurando um
-/// `DisplayName` que contenha algum dos nomes; preenche `install_location` com
-/// o `InstallLocation` da primeira correspondência.
-#[cfg(windows)]
-fn registry_uninstall_match(spec: &ProfileSpec, install_location: &mut Option<PathBuf>) -> bool {
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
-    use winreg::RegKey;
-
     if spec.registry.uninstall_names.is_empty() {
-        return false;
+        return found;
     }
     let roots = [
         (
@@ -362,29 +527,36 @@ fn registry_uninstall_match(spec: &ProfileSpec, install_location: &mut Option<Pa
             let Ok(display) = key.get_value::<String, _>("DisplayName") else {
                 continue;
             };
-            if spec
+            if !spec
                 .registry
                 .uninstall_names
                 .iter()
                 .any(|n| display.contains(n.as_str()))
             {
-                if let Ok(loc) = key.get_value::<String, _>("InstallLocation") {
-                    if !loc.is_empty() {
-                        *install_location = Some(PathBuf::from(loc));
-                    }
-                }
-                return true;
+                continue;
             }
+            found.installed = true;
+            let value = |name: &str| key.get_value::<String, _>(name).ok();
+            let dir = value("InstallLocation")
+                .filter(|location| !location.trim().is_empty())
+                .map(|location| PathBuf::from(location.trim().trim_matches('"')))
+                .or_else(|| {
+                    ["UninstallString", "DisplayIcon"]
+                        .into_iter()
+                        .filter_map(value)
+                        .find_map(|command| install_dir_from_command(&command))
+                });
+            found.install_dirs.extend(dir);
         }
     }
-    false
+    found
 }
 
 #[cfg(not(windows))]
 fn registry_match(_spec: &ProfileSpec) -> RegistryMatch {
     RegistryMatch {
         installed: false,
-        install_location: None,
+        install_dirs: Vec::new(),
     }
 }
 
@@ -420,15 +592,7 @@ fn try_match(root: &Path, spec: &ProfileSpec) -> Option<EmulatorProfile> {
         return None;
     }
 
-    let join = |dirs: &[String]| -> Vec<PathBuf> { dirs.iter().map(|d| base.join(d)).collect() };
-    Some(EmulatorProfile {
-        name: spec.name.clone(),
-        root_path: root.to_path_buf(),
-        saves_paths: join(&spec.saves),
-        config_paths: join(&spec.config),
-        state_paths: join(&spec.states),
-        exclude_patterns: spec.exclude.clone(),
-    })
+    Some(profile_at(spec, root, &base))
 }
 
 #[cfg(test)]
@@ -438,7 +602,7 @@ mod tests {
     use super::*;
 
     /// Monta um `ProfileSpec` sintético com defaults vazios, para exercitar
-    /// `try_match`/`discover_one` sem depender do `profiles.toml` real.
+    /// `try_match`/`discover_in` sem depender do `profiles.toml` real.
     fn synthetic_spec(name: &str) -> ProfileSpec {
         ProfileSpec {
             name: name.to_string(),
@@ -450,6 +614,10 @@ mod tests {
             states: Vec::new(),
             config: Vec::new(),
             exclude: Vec::new(),
+            portable_markers: Vec::new(),
+            portable_unless: Vec::new(),
+            data_in_install_dir: false,
+            steam_dirs: Vec::new(),
             data_dirs: DataDirs::default(),
             registry: RegistryHints::default(),
         }
@@ -601,13 +769,12 @@ mod tests {
         // Caminho literal (sem placeholder) — evita depender de $HOME/$XDG.
         set_data_dir(&mut spec, tmp.path().to_string_lossy().into_owned());
 
-        let discovered = discover_one(&spec).expect("deveria descobrir via data_dir");
+        let discovered = discover_in(&spec, &data_roots(&spec), &[], false)
+            .pop()
+            .expect("deveria descobrir via data_dir");
         assert_eq!(discovered.name, "Sintetico");
         let profile = discovered.profile.expect("perfil deveria ter sido montado");
         assert_eq!(profile.saves_paths, vec![PathBuf::from("SAVEDATA")]);
-        // Fora do Windows o registro nunca confirma instalação (stub sempre
-        // "não instalado"), então a fonte deve ser só DataDir.
-        #[cfg(not(windows))]
         assert!(matches!(discovered.source, DiscoverySource::DataDir));
     }
 
@@ -619,18 +786,21 @@ mod tests {
         spec.markers = vec!["qualquer".into()];
         spec.saves = vec!["qualquer".into()];
 
-        assert!(discover_one(&spec).is_none());
+        assert!(discover_in(&spec, &data_roots(&spec), &[], false).is_empty());
     }
 
     #[test]
-    fn discover_one_ignora_base_candidate_ausente_mesmo_com_data_dir_valido() {
+    fn an_existing_data_folder_without_saves_is_still_offered() {
         let tmp = tempfile::tempdir().unwrap();
-        // O data_dir existe, mas nenhum base_candidate sob ele existe.
-        let mut spec = synthetic_spec("Sintetico");
-        spec.base_candidates = vec!["nao_existe".into()];
+        let mut spec = synthetic_spec("Synthetic");
+        spec.markers = vec!["SAVEDATA".into()];
+        spec.saves = vec!["SAVEDATA".into()];
         set_data_dir(&mut spec, tmp.path().to_string_lossy().into_owned());
 
-        assert!(discover_one(&spec).is_none());
+        let found = discover_in(&spec, &data_roots(&spec), &[], false);
+
+        assert_eq!(roots(&found), vec![tmp.path().to_path_buf()]);
+        assert!(!found[0].has_saves);
     }
 
     #[cfg(not(windows))]
@@ -642,7 +812,7 @@ mod tests {
 
         let result = registry_match(&spec);
         assert!(!result.installed);
-        assert!(result.install_location.is_none());
+        assert!(result.install_dirs.is_empty());
     }
 
     #[test]
@@ -750,6 +920,181 @@ mod tests {
         assert!(
             app_id("PCSX2").contains(".var/app/net.pcsx2.PCSX2"),
             "PCSX2 deve ter o caminho Flatpak nos data_dirs.linux"
+        );
+    }
+
+    fn spec_of(name: &str) -> &'static ProfileSpec {
+        specs().iter().find(|s| s.name == name).unwrap()
+    }
+
+    fn make(root: &Path, dirs: &[&str]) -> PathBuf {
+        for dir in dirs {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        root.to_path_buf()
+    }
+
+    fn roots(found: &[DiscoveredEmulator]) -> Vec<PathBuf> {
+        found
+            .iter()
+            .filter_map(|d| d.profile.as_ref().map(|p| p.root_path.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn install_dir_comes_from_the_uninstaller_or_icon_path() {
+        let expected = Some(PathBuf::from(r"C:\RetroArch-Win64"));
+        for command in [
+            r"C:\RetroArch-Win64\uninstall.exe",
+            r#""C:\RetroArch-Win64\uninstall.exe" /S"#,
+            r"C:\RetroArch-Win64\retroarch.exe,0",
+        ] {
+            assert_eq!(install_dir_from_command(command), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn shared_launchers_do_not_name_an_install_dir() {
+        for command in [
+            r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/1118310"#,
+            "MsiExec.exe /X{0000-0000}",
+            r"C:\Windows\System32\msiexec.exe /I{0000}",
+            "",
+        ] {
+            assert_eq!(install_dir_from_command(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn steam_libraries_are_read_from_every_drive() {
+        let vdf = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"C:\\\\Program Files (x86)\\\\Steam\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"\n\t}\n}\n";
+
+        assert_eq!(
+            parse_library_folders(vdf),
+            vec![
+                PathBuf::from(r"C:\Program Files (x86)\Steam"),
+                PathBuf::from(r"D:\SteamLibrary")
+            ]
+        );
+    }
+
+    #[test]
+    fn every_installation_with_saves_is_offered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let standalone = make(&tmp.path().join("standalone"), &["saves/mGBA"]);
+        let steam = make(&tmp.path().join("steam"), &["states"]);
+
+        let found = discover_in(
+            spec_of("RetroArch"),
+            &[],
+            &[standalone.clone(), steam.clone(), standalone.clone()],
+            true,
+        );
+
+        assert_eq!(roots(&found), vec![standalone, steam]);
+        assert!(found.iter().all(|d| d.has_saves));
+    }
+
+    #[test]
+    fn installed_retroarch_without_saves_uses_its_own_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = make(&tmp.path().join("ra"), &[]);
+        std::fs::create_dir_all(&install).unwrap();
+
+        let found = discover_in(
+            spec_of("RetroArch"),
+            &[],
+            std::slice::from_ref(&install),
+            true,
+        );
+
+        assert_eq!(roots(&found), vec![install]);
+        assert!(!found[0].has_saves);
+        assert_eq!(
+            found[0].profile.as_ref().unwrap().saves_paths,
+            vec![PathBuf::from("saves")]
+        );
+    }
+
+    #[test]
+    fn installed_emulator_without_data_gets_the_default_data_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let default_data = tmp.path().join("Local/DuckStation");
+        let legacy = tmp.path().join("Documents/DuckStation");
+        let program = make(
+            &tmp.path().join("Program Files/DuckStation"),
+            &["resources"],
+        );
+
+        let found = discover_in(
+            spec_of("DuckStation"),
+            &[default_data.clone(), legacy],
+            &[program],
+            true,
+        );
+
+        assert_eq!(roots(&found), vec![default_data]);
+        assert!(!found[0].has_saves);
+    }
+
+    #[test]
+    fn portable_installation_keeps_its_data_beside_the_program() {
+        let tmp = tempfile::tempdir().unwrap();
+        let documents = tmp.path().join("Documents/PCSX2");
+        let program = make(&tmp.path().join("pcsx2"), &[]);
+        std::fs::create_dir_all(&program).unwrap();
+        std::fs::write(program.join("portable.ini"), "").unwrap();
+
+        let found = discover_in(
+            spec_of("PCSX2"),
+            &[documents],
+            std::slice::from_ref(&program),
+            true,
+        );
+
+        assert_eq!(roots(&found), vec![program]);
+    }
+
+    #[test]
+    fn nothing_is_offered_for_an_emulator_that_is_not_installed() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        let found = discover_in(
+            spec_of("PCSX2"),
+            &[tmp.path().join("Documents/PCSX2")],
+            &[],
+            false,
+        );
+
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn registered_emulator_with_no_known_location_is_listed_without_a_profile() {
+        let found = discover_in(spec_of("RetroArch"), &[], &[], true);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].profile, None);
+    }
+
+    #[test]
+    fn default_ppsspp_layout_follows_the_chosen_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let spec = spec_of("PPSSPP");
+        let data = make(&tmp.path().join("data"), &[]);
+        let portable = make(&tmp.path().join("portable"), &["memstick"]);
+
+        assert_eq!(
+            default_profile(spec, &data).saves_paths,
+            vec![PathBuf::from("PSP").join("SAVEDATA")]
+        );
+        assert_eq!(
+            default_profile(spec, &portable).saves_paths,
+            vec![PathBuf::from("memstick/PSP").join("SAVEDATA")]
+        );
+        assert_eq!(
+            default_profile(spec, &tmp.path().join("x/PSP")).saves_paths,
+            vec![PathBuf::from("SAVEDATA")]
         );
     }
 }

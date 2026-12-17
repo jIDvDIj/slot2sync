@@ -476,19 +476,51 @@ pub async fn detect_emulator(
         .map_err(|e| AppError::Other(format!("tarefa bloqueante abortada: {e}")))?
 }
 
-/// Detecta o emulador na pasta e o registra para sincronização.
+/// Registers the emulator in `path`, creating its save folders when missing.
+/// With `name`, the user already said which emulator it is, so the folder does
+/// not need to hold any saves yet.
 #[cfg(not(mobile))]
 #[tauri::command]
-pub async fn add_emulator(state: State<'_, AppState>, path: String) -> AppResult<EmulatorProfile> {
-    ensure_valid_root(&state, &path).await?;
+pub async fn add_emulator(
+    state: State<'_, AppState>,
+    path: String,
+    name: Option<String>,
+) -> AppResult<EmulatorProfile> {
     let root = PathBuf::from(&path);
+    let creatable = name
+        .as_deref()
+        .is_some_and(|name| emulator::is_data_root(name, &root));
+    if !creatable {
+        ensure_valid_root(&state, &path).await?;
+    }
 
-    let profile = tokio::task::spawn_blocking(move || emulator::detect_emulator(&root))
-        .await
-        .map_err(|e| AppError::Other(format!("tarefa bloqueante abortada: {e}")))?
-        .ok_or(AppError::EmulatorNotDetected(path))?;
+    let profile = tokio::task::spawn_blocking(move || match name {
+        Some(name) => emulator::profile_for(&name, &root),
+        None => emulator::detect_emulator(&root),
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("tarefa bloqueante abortada: {e}")))?
+    .ok_or(AppError::EmulatorNotDetected(path))?;
 
+    create_sync_folders(&profile).await?;
     persist_detected(&state, profile).await
+}
+
+/// Creates the save and savestate folders, so an emulator that has not saved yet
+/// can already receive the remote files.
+#[cfg(desktop)]
+async fn create_sync_folders(profile: &EmulatorProfile) -> AppResult<()> {
+    for rel in profile.saves_paths.iter().chain(&profile.state_paths) {
+        let dir = profile.root_path.join(rel);
+        // A symlinked folder (EmuDeck layout) stays as it is.
+        let linked = tokio::fs::symlink_metadata(&dir)
+            .await
+            .is_ok_and(|meta| meta.is_symlink());
+        if !linked {
+            tokio::fs::create_dir_all(&dir).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Variante mobile: `path` é a URI SAF concedida, não um caminho de
@@ -497,7 +529,11 @@ pub async fn add_emulator(state: State<'_, AppState>, path: String) -> AppResult
 /// depende de `is_dir()` e sempre falharia aqui).
 #[cfg(mobile)]
 #[tauri::command]
-pub async fn add_emulator(state: State<'_, AppState>, path: String) -> AppResult<EmulatorProfile> {
+pub async fn add_emulator(
+    state: State<'_, AppState>,
+    path: String,
+    _name: Option<String>,
+) -> AppResult<EmulatorProfile> {
     let storage = state.engine.storage().clone();
     let tree = path.clone();
     let profile = emulator::detect_emulator_async(&tree, |rel| {
@@ -557,6 +593,7 @@ pub async fn add_emulator_manual(
     exclude_patterns: Vec<String>,
 ) -> AppResult<EmulatorProfile> {
     let root = PathBuf::from(&path);
+    #[cfg(mobile)]
     let root_loc = FileLoc::from_path(root.clone());
     // No mobile o path é uma URI SAF (content://...); a checagem de existência
     // passa pelo plugin nativo via LocalStorage, não por std::fs.
@@ -570,23 +607,6 @@ pub async fn add_emulator_manual(
     // segunda chamada que poderia falhar sozinha.
     profile.exclude_patterns = clean_patterns(exclude_patterns)?;
 
-    // Cada pasta informada precisa existir sob a raiz. A checagem sai do
-    // `build_manual_profile` (puro) e passa pelo `LocalStorage`, que sabe tratar
-    // tanto caminhos nativos quanto URIs SAF.
-    for rel in profile
-        .saves_paths
-        .iter()
-        .chain(&profile.state_paths)
-        .chain(&profile.config_paths)
-    {
-        let rel_str = rel.to_string_lossy().replace('\\', "/");
-        if !state.storage.subdir_exists(&root_loc, &rel_str).await {
-            return Err(AppError::Other(format!(
-                "pasta não encontrada sob a raiz: {rel_str}"
-            )));
-        }
-    }
-
     let name_check = profile.name.clone();
     if state
         .db
@@ -594,6 +614,19 @@ pub async fn add_emulator_manual(
         .await?
     {
         return Err(AppError::EmulatorExists(profile.name));
+    }
+
+    // Desktop creates the folders; the Android picker tree can only be checked.
+    #[cfg(desktop)]
+    create_sync_folders(&profile).await?;
+    #[cfg(mobile)]
+    for rel in profile.saves_paths.iter().chain(&profile.state_paths) {
+        let rel_str = rel.to_string_lossy().replace('\\', "/");
+        if !state.storage.subdir_exists(&root_loc, &rel_str).await {
+            return Err(AppError::Other(format!(
+                "folder not found under the root: {rel_str}"
+            )));
+        }
     }
 
     let to_store = profile.clone();
@@ -1893,6 +1926,65 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn an_emulator_named_by_the_user_is_added_to_an_empty_folder() {
+        let (app, _tmp) = build_app().await;
+        let root = tempfile::tempdir().unwrap();
+
+        let profile = add_emulator(
+            app.state::<AppState>(),
+            root.path().to_string_lossy().into_owned(),
+            Some("DuckStation".into()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(profile.name, "DuckStation");
+        assert!(root.path().join("memcards").is_dir());
+        assert!(root.path().join("savestates").is_dir());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn a_missing_folder_outside_the_catalog_locations_is_not_created() {
+        let (app, _tmp) = build_app().await;
+        let root = tempfile::tempdir().unwrap();
+        let missing = root.path().join("elsewhere");
+
+        let result = add_emulator(
+            app.state::<AppState>(),
+            missing.to_string_lossy().into_owned(),
+            Some("DuckStation".into()),
+        )
+        .await;
+
+        assert!(result.is_err());
+        assert!(!missing.exists());
+    }
+
+    #[cfg(desktop)]
+    #[tokio::test]
+    async fn manual_registration_creates_the_save_folders_it_is_given() {
+        let (app, _tmp) = build_app().await;
+        let root = tempfile::tempdir().unwrap();
+
+        add_emulator_manual(
+            app.state::<AppState>(),
+            "Dolphin".into(),
+            root.path().to_string_lossy().into_owned(),
+            vec!["GC".into()],
+            vec!["StateSaves".into()],
+            vec![],
+            vec![],
+        )
+        .await
+        .unwrap();
+
+        assert!(root.path().join("GC").is_dir());
+        assert!(root.path().join("StateSaves").is_dir());
     }
 
     #[tokio::test]
