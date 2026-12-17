@@ -151,9 +151,10 @@ export type DiscoverySource = "dataDir" | "registry" | "both";
 /** `emulator::DiscoveredEmulator` — sugestão da descoberta automática */
 export interface DiscoveredEmulator {
   name: string;
-  /** `null` = instalado mas sem pasta de dados ainda (só registro). */
+  /** `null` when installed but the folder is unknown: the user picks it. */
   profile: EmulatorProfile | null;
   source: DiscoverySource;
+  hasSaves: boolean;
 }
 
 /** `storage::emulators::SyncCategories` — categorias habilitadas por emulador */

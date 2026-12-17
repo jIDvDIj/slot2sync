@@ -133,7 +133,7 @@ export function mockBackend({ connected }: BackendOptions): void {
     ],
     list_file_versions: [],
     list_dismissed_notices: [],
-    discover_emulators: [{ name: profile.name + "2", profile, source: "both" }],
+    discover_emulators: [{ name: profile.name + "2", profile, source: "both", hasSaves: true }],
     check_for_updates: { version: "9.9.9", notes: LONG, date: null },
   };
   mockWindows("main");

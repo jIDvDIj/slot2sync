@@ -58,3 +58,8 @@
     }
   }
 }
+
+.add-emulator-location {
+  display: block;
+  overflow-wrap: anywhere;
+}

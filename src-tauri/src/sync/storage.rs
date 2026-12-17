@@ -149,6 +149,7 @@ pub trait LocalStorage: Send + Sync {
     /// Existe a subpasta `rel` (separador `/`) sob `root`? Valida os caminhos de
     /// saves/savestates/config informados manualmente sem vazar `std::fs`/URIs
     /// SAF para fora desta abstração.
+    #[cfg_attr(desktop, allow(dead_code))]
     async fn subdir_exists(&self, root: &FileLoc, rel: &str) -> bool;
 
     /// Bytes livres no volume que contém `loc`. `None` quando a plataforma não

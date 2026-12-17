@@ -3,8 +3,9 @@ name: CI
 on:
   pull_request:
   # Runs on develop feed the base-branch cache that new PRs restore from.
+  # Scorecard accepts the Gradle wrapper jar only if it was validated on the tip of main.
   push:
-    branches: [develop]
+    branches: [develop, main]
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
