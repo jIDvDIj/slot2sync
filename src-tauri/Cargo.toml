@@ -78,7 +78,7 @@ tauri-plugin-single-instance = "2"
 # Atualização automática assinada (Ed25519). Sem plugin no mobile: as lojas
 # cuidam da distribuição.
 tauri-plugin-updater = "2"
-sysinfo = "0.39"
+sysinfo = "0.40"
 # Watcher de filesystem nativo (ReadDirectoryChangesW/inotify/FSEvents) para o
 # gatilho "file-change" — sincroniza sem esperar o emulador fechar.
 notify = "8"
