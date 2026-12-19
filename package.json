@@ -22,7 +22,7 @@
     "@tauri-apps/plugin-notification": "^2",
     "i18next": "^27.2.11",
     "react": "^19.1.0",
-    "react-dom": "^19.2.8",
+    "react-dom": "^19.3.1",
     "react-i18next": "^18.0.3"
   },
   "devDependencies": {
