@@ -427,7 +427,7 @@ jobs:
           echo "Assinatura macOS habilitada."
 
       - name: Build and publish release
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SLOT2SYNC_GOOGLE_CLIENT_ID: ${{ secrets.SLOT2SYNC_GOOGLE_CLIENT_ID }}
